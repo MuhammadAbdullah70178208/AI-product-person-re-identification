@@ -1,6 +1,6 @@
 # Ahmed et al. (CVPR 2015) Person Re-Identification — Web & Free Mobile App
 
-- **Live Web & Mobile App (Vercel):** https://ahmed-person-reid.vercel.app
+- **Live Web & Mobile App (Vercel — `abdullah`):** https://abdullah-mu-nine.vercel.app
 - **GitHub Repository:** https://github.com/MuhammadAbdullah70178208/AI-product-person-re-identification
 - **Beginner Guide & Report PDF:** [Ahmed_ReID_Complete_Guide_Report.pdf](./Ahmed_ReID_Complete_Guide_Report.pdf)
 

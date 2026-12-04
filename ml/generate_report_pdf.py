@@ -251,7 +251,7 @@ def build_pdf():
         ["Dataset Used", "CUHK03 (archive/pairs.csv: 85,820 pairs; 14,096 labeled PNG images)"],
         ["Neural Network Size", f"{report['parameters']:,} learnable parameters (exact match to paper Fig. 2)"],
         ["Exported ONNX File", f"web/public/models/reid_ahmed2015.onnx ({onnx_info['size_mb']:.2f} MB)"],
-        ["Live Web & PWA App", "https://ahmed-person-reid.vercel.app"],
+        ["Live Web & PWA App", "https://abdullah-mu-nine.vercel.app"],
         ["GitHub Repository", "https://github.com/MuhammadAbdullah70178208/AI-product-person-re-identification"],
         ["Identity-Disjoint Test Accuracy", f"{tm['accuracy']*100:.2f}% (F1: {tm['f1']*100:.2f}%, N={tm['samples']:,} unseen pairs)"],
         ["Monthly Server / Hosting Cost", "$0 / month (100% browser & phone on-device inference via WebAssembly)"],
