@@ -1,0 +1,115 @@
+{
+  "device": "cpu",
+  "total_seconds": 1646.55,
+  "parameters": 2308147,
+  "splits": {
+    "train": {
+      "pairs": 5000,
+      "pos_same": 2500,
+      "neg_diff": 2500
+    },
+    "val": {
+      "pairs": 1500,
+      "pos_same": 750,
+      "neg_diff": 750
+    },
+    "test": {
+      "pairs": 8440,
+      "pos_same": 4220,
+      "neg_diff": 4220
+    }
+  },
+  "history": [
+    {
+      "epoch": 1,
+      "train_loss": 0.66591,
+      "train_accuracy": 0.5704,
+      "val_loss": 0.56213,
+      "val_accuracy": 0.73267,
+      "val_f1": 0.7577,
+      "seconds": 174.99
+    },
+    {
+      "epoch": 2,
+      "train_loss": 0.57847,
+      "train_accuracy": 0.7028,
+      "val_loss": 0.5223,
+      "val_accuracy": 0.75267,
+      "val_f1": 0.76914,
+      "seconds": 164.39
+    },
+    {
+      "epoch": 3,
+      "train_loss": 0.52829,
+      "train_accuracy": 0.7342,
+      "val_loss": 0.5027,
+      "val_accuracy": 0.74733,
+      "val_f1": 0.78454,
+      "seconds": 161.8
+    },
+    {
+      "epoch": 4,
+      "train_loss": 0.49954,
+      "train_accuracy": 0.7576,
+      "val_loss": 0.49284,
+      "val_accuracy": 0.75267,
+      "val_f1": 0.78641,
+      "seconds": 170.45
+    },
+    {
+      "epoch": 5,
+      "train_loss": 0.47565,
+      "train_accuracy": 0.776,
+      "val_loss": 0.45105,
+      "val_accuracy": 0.78467,
+      "val_f1": 0.80317,
+      "seconds": 196.15
+    },
+    {
+      "epoch": 6,
+      "train_loss": 0.45404,
+      "train_accuracy": 0.794,
+      "val_loss": 0.43827,
+      "val_accuracy": 0.794,
+      "val_f1": 0.81329,
+      "seconds": 145.8
+    },
+    {
+      "epoch": 7,
+      "train_loss": 0.44139,
+      "train_accuracy": 0.7944,
+      "val_loss": 0.42426,
+      "val_accuracy": 0.804,
+      "val_f1": 0.81919,
+      "seconds": 155.12
+    },
+    {
+      "epoch": 8,
+      "train_loss": 0.43005,
+      "train_accuracy": 0.804,
+      "val_loss": 0.41189,
+      "val_accuracy": 0.814,
+      "val_f1": 0.82464,
+      "seconds": 162.83
+    }
+  ],
+  "best_val_accuracy": 0.814,
+  "test_metrics": {
+    "loss": 0.41836,
+    "accuracy": 0.80284,
+    "precision": 0.77928,
+    "recall": 0.84502,
+    "f1": 0.81082,
+    "tp": 3566,
+    "fp": 1010,
+    "tn": 3210,
+    "fn": 654,
+    "samples": 8440
+  },
+  "onnx": {
+    "onnx_path": "web\\public\\models\\reid_ahmed2015.onnx",
+    "size_mb": 8.899,
+    "max_abs_diff": 3.166496753692627e-08,
+    "opset": 17
+  }
+}

@@ -1,0 +1,21 @@
+# Secrets & environment files (NEVER commit)
+.env
+.env.*
+
+# Never commit the 2.9 GB dataset or intermediate caches to Git/Vercel
+archive/
+ml/artifacts/cache_*.npz
+ml/artifacts/*.pt
+__pycache__/
+*.pyc
+
+# Node / Next.js
+web/node_modules/
+web/.next/
+web/out/
+web/.vercel/
+web/public/wasm/
+
+# Capacitor native build outputs
+web/android/
+web/ios/

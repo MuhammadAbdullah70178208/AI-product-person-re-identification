@@ -1,0 +1,10 @@
+torch>=2.2.0
+torchvision>=0.17.0
+numpy>=1.26.0
+pandas>=2.1.0
+pillow>=10.0.0
+onnx>=1.16.0
+onnxruntime>=1.18.0
+onnxscript>=0.1.0
+reportlab>=4.0.0
+matplotlib>=3.8.0

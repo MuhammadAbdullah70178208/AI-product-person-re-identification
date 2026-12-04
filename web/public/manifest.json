@@ -1,0 +1,24 @@
+{
+  "name": "Ahmed Re-ID · Person Re-Identification",
+  "short_name": "Person Re-ID",
+  "description": "On-device Person Re-Identification powered by Ahmed et al. (CVPR 2015) and ONNX Runtime Web. Runs offline for free.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#090d16",
+  "theme_color": "#0f172a",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
