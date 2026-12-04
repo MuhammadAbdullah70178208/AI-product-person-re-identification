@@ -1,4 +1,4 @@
-import * as ort from "onnxruntime-web";
+import * as ort from "onnxruntime-web/wasm";
 
 export const MODEL_IMG_WIDTH = 60;
 export const MODEL_IMG_HEIGHT = 160;
@@ -20,13 +20,22 @@ export interface ReIDPrediction {
 
 export async function getReIDSession(): Promise<ort.InferenceSession> {
   if (!sessionPromise) {
-    ort.env.wasm.wasmPaths = "/wasm/";
+    const wasmBase =
+      typeof window !== "undefined" ? `${window.location.origin}/wasm/` : "/wasm/";
+    ort.env.wasm.wasmPaths = wasmBase;
     // Single-threaded WASM avoids COOP/COEP SharedArrayBuffer restrictions on static hosts & iOS Safari
     ort.env.wasm.numThreads = 1;
-    sessionPromise = ort.InferenceSession.create(MODEL_URL, {
-      executionProviders: ["wasm"],
-      graphOptimizationLevel: "all",
-    }).catch((err) => {
+    sessionPromise = (async () => {
+      const resp = await fetch(MODEL_URL);
+      if (!resp.ok) {
+        throw new Error(`Model fetch failed: HTTP ${resp.status}`);
+      }
+      const modelBytes = new Uint8Array(await resp.arrayBuffer());
+      return ort.InferenceSession.create(modelBytes, {
+        executionProviders: ["wasm"],
+        graphOptimizationLevel: "all",
+      });
+    })().catch((err) => {
       sessionPromise = null;
       throw err;
     });

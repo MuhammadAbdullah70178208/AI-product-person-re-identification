@@ -1,8 +1,10 @@
-const CACHE_NAME = "ahmed-reid-v1";
+const CACHE_NAME = "ahmed-reid-v2";
 const CORE_ASSETS = [
   "/",
   "/manifest.json",
   "/models/reid_ahmed2015.onnx",
+  "/wasm/ort-wasm-simd-threaded.mjs",
+  "/wasm/ort-wasm-simd-threaded.wasm",
   "/icons/icon-192.png",
   "/icons/icon-512.png"
 ];

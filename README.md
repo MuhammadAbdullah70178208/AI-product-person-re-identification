@@ -1,5 +1,9 @@
 # Ahmed et al. (CVPR 2015) Person Re-Identification — Web & Free Mobile App
 
+- **Live Web & Mobile App (Vercel):** https://ahmed-person-reid.vercel.app
+- **GitHub Repository:** https://github.com/MuhammadAbdullah70178208/AI-product-person-re-identification
+- **Beginner Guide & Report PDF:** [Ahmed_ReID_Complete_Guide_Report.pdf](./Ahmed_ReID_Complete_Guide_Report.pdf)
+
 Complete PyTorch + ONNX + Next.js Progressive Web App (PWA) implementation of:
 **"An Improved Deep Learning Architecture for Person Re-Identification"** (Ejaz Ahmed, Michael Jones, Tim K. Marks — CVPR 2015) trained on the **CUHK03** dataset (`archive/pairs.csv` + `images_labeled`).
 
