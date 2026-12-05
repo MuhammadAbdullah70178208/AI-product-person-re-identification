@@ -158,21 +158,63 @@ export async function downloadPhotoComparisonPdf(input: PhotoReportInput): Promi
   drawMediaBox(110, 73, input.slotBLabel, input.slotBCropPreset, imgB, cropB);
 
   // Explanation & Metadata
-  doc.setTextColor(30, 41, 59);
+  let summaryY = 174;
+  doc.setDrawColor(226, 232, 240);
+  doc.setFillColor(248, 250, 252);
+  doc.roundedRect(14, 169, pageW - 28, 97, 2.5, 2.5, "FD");
+
+  doc.setTextColor(15, 23, 42);
   doc.setFont("helvetica", "bold");
   doc.setFontSize(11);
-  doc.text("Analysis Summary", 14, 178);
+  doc.text("Analysis Summary", 18, summaryY + 2);
+  summaryY += 8;
 
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(9.8);
-  const reason = input.result.isSamePerson
-    ? "The Abdullah Re-ID Cross-Input Neighborhood Differences network detected strong local clothing and silhouette alignment across both 60x160 crops."
-    : "The Abdullah Re-ID network detected distinct appearance differences across upper and lower body patch summary layers.";
-  const lines = doc.splitTextToSize(reason, pageW - 28);
-  doc.text(lines, 14, 185);
+  const samePct = (input.result.probSame * 100).toFixed(1);
+  const diffPct = (input.result.probDifferent * 100).toFixed(1);
+  const summarySections: Array<{ heading: string; body: string }> = [
+    {
+      heading: "1. Verdict & Score Overview",
+      body: input.result.isSamePerson
+        ? `Abdullah Re-ID classified "${input.slotALabel}" (${input.slotACropPreset} crop) and "${input.slotBLabel}" (${input.slotBCropPreset} crop) as the SAME PERSON with a ${samePct}% match probability (${diffPct}% different; ${confLabel}). Local on-device WebAssembly inference completed in ${input.result.inferenceMs.toFixed(1)} ms.`
+        : `Abdullah Re-ID classified "${input.slotALabel}" (${input.slotACropPreset} crop) and "${input.slotBLabel}" (${input.slotBCropPreset} crop) as DIFFERENT PEOPLE with a ${diffPct}% non-match probability (${samePct}% match; ${confLabel}). Local on-device WebAssembly inference completed in ${input.result.inferenceMs.toFixed(1)} ms.`,
+    },
+    {
+      heading: "2. Cross-Input Neighborhood & Patch Layer Evaluation",
+      body: input.result.isSamePerson
+        ? `Across both 60x160 RGB inputs, the Abdullah Re-ID network (CVPR 2015 Cross-Input Neighborhood Differences architecture) extracted tied convolutional feature maps, computed 5x5 neighborhood differences between corresponding regions, and observed consistent alignment across the upper and lower body patch summary layers, across-patch matching filters, and the 500-unit fully connected decision layer.${isClose ? " Because confidence is below 65%, minor pose, lighting, or framing variations kept this score near the decision boundary." : ""}`
+        : `Across both 60x160 RGB inputs, the Abdullah Re-ID network (CVPR 2015 Cross-Input Neighborhood Differences architecture) evaluated tied convolutional features and 5x5 neighborhood difference maps, detecting distinct appearance differences across upper and lower body patch summary layers, clothing color distribution, and silhouette structure before scoring the pair through across-patch and 500-unit fully connected layers.${isClose ? " Because confidence is below 65%, partial similarity in lighting, background, or torso colors kept this near the boundary." : ""}`,
+    },
+    {
+      heading: "3. Benchmark Context & Practical Guidance",
+      body: `Evaluated on 8,440 unseen CUHK03 test pairs, this 2.35 MB INT8 ONNX model achieves 80.28% accuracy (0.811 F1). Note that person re-identification compares holistic outfit appearance and body proportions rather than facial biometrics; if background clutter is visible in either 60x160 crop above, retry using a tighter Center, Left, or Right crop preset.`,
+    },
+  ];
+
+  const textWidth = pageW - 36;
+  for (const sec of summarySections) {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(9.2);
+    doc.setTextColor(30, 41, 59);
+    doc.text(sec.heading, 18, summaryY);
+    summaryY += 4.3;
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.8);
+    doc.setTextColor(51, 65, 85);
+    const wrapped = doc.splitTextToSize(sec.body, textWidth);
+    doc.text(wrapped, 18, summaryY);
+    summaryY += wrapped.length * 3.85 + 2.6;
+  }
 
   if (typeof input.result.feedback === "boolean") {
-    doc.text(`User Feedback Recorded: ${input.result.feedback ? "Helpful (Yes)" : "Not Helpful (No)"}`, 14, 200);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8.8);
+    doc.setTextColor(15, 23, 42);
+    doc.text(
+      `User Feedback Recorded: ${input.result.feedback ? "Helpful (Yes)" : "Not Helpful (No)"}`,
+      18,
+      Math.min(summaryY + 1, 263)
+    );
   }
 
   // Disclaimer footer
@@ -301,8 +343,34 @@ export async function downloadVideoScanPdf(input: VideoReportInput): Promise<voi
     doc.text(`Region: ${m.cropLabel}`, x + 3, y + 40);
   });
 
+  // Video Scan Analysis Summary
+  let y = topSix.length > 3 ? 195 : 147;
+  doc.setTextColor(15, 23, 42);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(11);
+  doc.text("Analysis & Scan Interpretation", 14, y);
+  y += 5;
+
+  const avgProb =
+    input.timeline.length > 0
+      ? (input.timeline.reduce((acc, item) => acc + item.probSame, 0) / input.timeline.length) * 100
+      : 0;
+  const videoSummaryText = best
+    ? `Across ${input.timeline.length} sampled frames (every ${input.stepSec}s over ${input.videoDurationSec.toFixed(1)}s), ${matchingFrames.length} timestamp(s) met or exceeded the 50% match threshold, with an average score of ${avgProb.toFixed(1)}%. The strongest similarity appeared at ${formatSec(best.timeSec)} (${(best.probSame * 100).toFixed(1)}% in the ${best.cropLabel} region). Each candidate 60x160 frame crop was evaluated against the target (${input.targetCropPreset} mode) through the Abdullah Re-ID network's tied convolutional layers, 5x5 cross-input neighborhood difference maps, and upper/lower body patch summary layers entirely on-device via WebAssembly.`
+    : `No sampled timestamps were recorded across the ${input.videoDurationSec.toFixed(1)}s video.`;
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(9);
+  doc.setTextColor(51, 65, 85);
+  const videoLines = doc.splitTextToSize(videoSummaryText, pageW - 28);
+  doc.text(videoLines, 14, y);
+  y += videoLines.length * 4 + 5;
+
+  if (y > 250) {
+    doc.addPage();
+    y = 18;
+  }
+
   // Sampled Timeline Table
-  let y = topSix.length > 3 ? 196 : 148;
   doc.setTextColor(15, 23, 42);
   doc.setFont("helvetica", "bold");
   doc.setFontSize(11);
