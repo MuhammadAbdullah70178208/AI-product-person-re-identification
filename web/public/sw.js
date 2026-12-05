@@ -1,10 +1,8 @@
-const CACHE_NAME = "ahmed-reid-v2";
+const CACHE_NAME = "ahmed-reid-v3";
 const CORE_ASSETS = [
   "/",
   "/manifest.json",
   "/models/reid_ahmed2015.onnx",
-  "/wasm/ort-wasm-simd-threaded.mjs",
-  "/wasm/ort-wasm-simd-threaded.wasm",
   "/icons/icon-192.png",
   "/icons/icon-512.png"
 ];
@@ -19,9 +17,7 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) =>
-        Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
-      )
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -29,9 +25,9 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
   const url = new URL(event.request.url);
-  if (url.origin !== self.location.origin) return;
+  const allowExternalWasm = url.origin === "https://cdn.jsdelivr.net" && url.pathname.includes("onnxruntime-web");
+  if (url.origin !== self.location.origin && !allowExternalWasm) return;
 
-  // Cache-first for ONNX model, WASM runtime, icons, and static Next.js chunks
   event.respondWith(
     caches.match(event.request).then((cached) => {
       if (cached) return cached;

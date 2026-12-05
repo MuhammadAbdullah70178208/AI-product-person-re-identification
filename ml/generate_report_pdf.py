@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import tempfile
 from xml.sax.saxutils import escape
 
 import matplotlib
@@ -35,12 +36,11 @@ from reportlab.platypus import (
 
 ROOT = Path(__file__).resolve().parent.parent
 REPORT_JSON = ROOT / "ml" / "artifacts" / "training_report.json"
-CHARTS_DIR = ROOT / "ml" / "artifacts" / "charts"
 PDF_OUT = ROOT / "Ahmed_ReID_Complete_Guide_Report.pdf"
 
 
-def make_charts(report: dict) -> dict[str, Path]:
-    CHARTS_DIR.mkdir(parents=True, exist_ok=True)
+def make_charts(report: dict, charts_dir: Path) -> dict[str, Path]:
+    charts_dir.mkdir(parents=True, exist_ok=True)
     history = report["history"]
     epochs = [r["epoch"] for r in history]
     tr_loss = [r["train_loss"] for r in history]
@@ -68,7 +68,7 @@ def make_charts(report: dict) -> dict[str, Path]:
     ax2.legend(fontsize=8.5)
 
     plt.tight_layout()
-    curves_path = CHARTS_DIR / "training_curves.png"
+    curves_path = charts_dir / "training_curves.png"
     fig.savefig(curves_path, bbox_inches="tight")
     plt.close(fig)
 
@@ -97,7 +97,7 @@ def make_charts(report: dict) -> dict[str, Path]:
             )
     fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
     plt.tight_layout()
-    cm_path = CHARTS_DIR / "test_confusion_matrix.png"
+    cm_path = charts_dir / "test_confusion_matrix.png"
     fig.savefig(cm_path, bbox_inches="tight")
     plt.close(fig)
 
@@ -147,7 +147,12 @@ def build_pdf():
         raise FileNotFoundError(f"Missing {REPORT_JSON}. Run ml/train.py first.")
 
     report = json.loads(REPORT_JSON.read_text(encoding="utf-8"))
-    charts = make_charts(report)
+    with tempfile.TemporaryDirectory() as tmp_charts:
+        charts = make_charts(report, Path(tmp_charts))
+        _render_pdf(report, charts)
+
+
+def _render_pdf(report: dict, charts: dict[str, Path]):
 
     doc = SimpleDocTemplate(
         str(PDF_OUT),
@@ -250,10 +255,10 @@ def build_pdf():
         ["Research Paper", "Ahmed, Jones & Marks (CVPR 2015) - Cross-Input Neighborhood Differences"],
         ["Dataset Used", "CUHK03 (archive/pairs.csv: 85,820 pairs; 14,096 labeled PNG images)"],
         ["Neural Network Size", f"{report['parameters']:,} learnable parameters (exact match to paper Fig. 2)"],
-        ["Exported ONNX File", f"web/public/models/reid_ahmed2015.onnx ({onnx_info['size_mb']:.2f} MB)"],
+        ["Exported ONNX File", f"web/public/models/reid_ahmed2015.onnx ({onnx_info['size_mb']:.2f} MB INT8 quantized)"],
         ["Live Web & PWA App", "https://abdullah-mu-nine.vercel.app"],
         ["GitHub Repository", "https://github.com/MuhammadAbdullah70178208/AI-product-person-re-identification"],
-        ["Identity-Disjoint Test Accuracy", f"{tm['accuracy']*100:.2f}% (F1: {tm['f1']*100:.2f}%, N={tm['samples']:,} unseen pairs)"],
+        ["Identity-Disjoint Test Accuracy", f"{tm['accuracy']*100:.2f}% (F1: {onnx_info.get('int8_test_f1', tm['f1'])*100:.2f}%, N={tm['samples']:,} unseen pairs)"],
         ["Monthly Server / Hosting Cost", "$0 / month (100% browser & phone on-device inference via WebAssembly)"],
     ]
     story.append(styled_table(summary_data, col_widths=[2.15 * inch, page_w - 2.15 * inch], header_bg="#0369a1"))
@@ -284,12 +289,10 @@ def build_pdf():
         ["File / Folder", "Purpose"],
         ["ml/model.py", "Exact 2,308,147-parameter PyTorch model (Tied Conv + Cross-Diff + Patch Summary + FC)"],
         ["ml/dataset.py", "Identity-disjoint train/val/test split + 60x160 resizing + shift/flip augmentation"],
-        ["ml/train.py", "Training loop, Section 6.2 Hard Negative Mining, test evaluation, ONNX export"],
-        ["ml/export_onnx.py", "Exports single self-contained .onnx file and verifies numerical match with PyTorch"],
-        ["web/src/lib/reidInference.ts", "Browser image resizer (60x160 RGB) and ONNX Runtime Web inference engine"],
-        ["web/src/components/ReIDStudio.tsx", "Mobile-first UI with camera capture, gallery upload, and synthetic demos"],
+        ["ml/train.py", "Training loop, Hard Negative Mining, test evaluation, and INT8 ONNX export"],
+        ["web/src/lib/reidInference.ts", "Image + Video frame/multi-crop preprocessing and INT8 ONNX Runtime Web engine"],
+        ["web/src/components/ReIDStudio.tsx", "Photo Compare, Video Frame Grabber, and Video Person Timeline Scanner UI"],
         ["web/public/manifest.json & sw.js", "Turns the website into an offline-capable installable mobile app (PWA)"],
-        ["web/capacitor.config.json", "Optional config to package web/out/ as a free Android .apk file"],
     ]
     story.append(styled_table(file_table, col_widths=[2.3 * inch, page_w - 2.3 * inch]))
 
@@ -432,8 +435,8 @@ def build_pdf():
             [
                 "<b>Android (Chrome):</b> Open your Vercel URL -&gt; tap the three-dots menu (top-right) -&gt; tap <b>Add to Home screen</b> / <b>Install app</b>.",
                 "<b>iPhone / iPad (Safari):</b> Open your Vercel URL -&gt; tap the <b>Share icon (square with arrow)</b> -&gt; tap <b>Add to Home Screen</b>.",
-                "<b>Why it feels native:</b> Appears as a full-screen app icon, opens the phone camera directly, caches the "
-                "8.9 MB ONNX model offline via <b>public/sw.js</b>, and updates automatically whenever you redeploy to Vercel.",
+                "<b>Why it feels native:</b> Appears as a full-screen app icon, opens the phone camera &amp; video picker directly, caches the "
+                "<b>2.35 MB</b> INT8 ONNX model + WASM runtime offline via <b>public/sw.js</b>, and updates automatically whenever you redeploy to Vercel.",
             ]
         )
     )
@@ -442,7 +445,7 @@ def build_pdf():
     story.append(
         Paragraph(
             "If you want a downloadable <b>.apk</b> file to share directly or host free on GitHub Releases, "
-            "we pre-configured <b>web/capacitor.config.json</b> pointing at <b>web/out</b>. In <b>d:\\RESEARCH\\web</b>, run:",
+            "you can wrap the static <b>web/out</b> folder with Capacitor anytime inside <b>d:\\RESEARCH\\web</b>:",
             body,
         )
     )
@@ -450,8 +453,8 @@ def build_pdf():
         Paragraph(
             "npm install @capacitor/core @capacitor/cli @capacitor/android<br/>"
             "npm run build<br/>"
-            "npx cap add android<br/>"
-            "npx cap sync<br/>"
+            "npx cap init \"Person Re-ID\" com.research.ahmedreid --web-dir out<br/>"
+            "npx cap add android &amp;&amp; npx cap sync<br/>"
             "npx cap open android   # Click Build -&gt; Build APK(s) in free Android Studio",
             code_style,
         )

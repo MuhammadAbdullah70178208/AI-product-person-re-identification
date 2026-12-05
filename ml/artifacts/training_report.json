@@ -108,7 +108,13 @@
   },
   "onnx": {
     "onnx_path": "web\\public\\models\\reid_ahmed2015.onnx",
-    "size_mb": 8.899,
+    "size_mb": 2.349,
+    "fp32_size_mb": 8.899,
+    "quantized_int8": true,
+    "int8_test_accuracy": 0.80284,
+    "int8_test_precision": 0.77807,
+    "int8_test_recall": 0.84739,
+    "int8_test_f1": 0.81125,
     "max_abs_diff": 3.166496753692627e-08,
     "opset": 17
   }
