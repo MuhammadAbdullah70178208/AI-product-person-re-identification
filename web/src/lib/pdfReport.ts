@@ -61,12 +61,12 @@ export async function downloadPhotoComparisonPdf(input: PhotoReportInput): Promi
   doc.setTextColor(255, 255, 255);
   doc.setFont("helvetica", "bold");
   doc.setFontSize(16);
-  doc.text("Person Re-Identification Report (Photo / Frame)", 14, 13);
+  doc.text("Abdullah Re-ID — Photo / Frame Report", 14, 13);
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9.5);
   doc.setTextColor(148, 163, 184);
   doc.text(
-    `Generated: ${now.toLocaleString()}  |  Model: Ahmed et al. (CVPR 2015) 2.35 MB INT8 ONNX`,
+    `Generated: ${now.toLocaleString()}  |  Model: Abdullah Re-ID (CVPR 2015 · 2.35 MB INT8 ONNX)`,
     14,
     21
   );
@@ -186,7 +186,7 @@ export async function downloadPhotoComparisonPdf(input: PhotoReportInput): Promi
     279
   );
 
-  doc.save(`reid-photo-report-${now.toISOString().slice(0, 19).replace(/[:T]/g, "-")}.pdf`);
+  doc.save(`abdullah-reid-photo-report-${now.toISOString().slice(0, 19).replace(/[:T]/g, "-")}.pdf`);
 }
 
 export interface VideoReportInput {
@@ -211,12 +211,12 @@ export async function downloadVideoScanPdf(input: VideoReportInput): Promise<voi
   doc.setTextColor(255, 255, 255);
   doc.setFont("helvetica", "bold");
   doc.setFontSize(16);
-  doc.text("Person Re-Identification Report (Video Search)", 14, 13);
+  doc.text("Abdullah Re-ID — Video Search Report", 14, 13);
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9.5);
   doc.setTextColor(148, 163, 184);
   doc.text(
-    `Generated: ${now.toLocaleString()}  |  Model: Ahmed et al. (CVPR 2015) 2.35 MB INT8 ONNX`,
+    `Generated: ${now.toLocaleString()}  |  Model: Abdullah Re-ID (CVPR 2015 · 2.35 MB INT8 ONNX)`,
     14,
     21
   );
@@ -354,5 +354,5 @@ export async function downloadVideoScanPdf(input: VideoReportInput): Promise<voi
     286
   );
 
-  doc.save(`reid-video-report-${now.toISOString().slice(0, 19).replace(/[:T]/g, "-")}.pdf`);
+  doc.save(`abdullah-reid-video-report-${now.toISOString().slice(0, 19).replace(/[:T]/g, "-")}.pdf`);
 }

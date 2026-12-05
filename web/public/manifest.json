@@ -1,7 +1,7 @@
 {
-  "name": "Ahmed Re-ID · Person Re-Identification",
-  "short_name": "Person Re-ID",
-  "description": "On-device Person Re-Identification powered by Ahmed et al. (CVPR 2015) and ONNX Runtime Web. Runs offline for free.",
+  "name": "Abdullah Re-ID · Person Re-Identification",
+  "short_name": "Abdullah Re-ID",
+  "description": "Abdullah Re-ID: On-device Person Re-Identification for photos and videos powered by ONNX Runtime Web. Runs offline for free.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#090d16",

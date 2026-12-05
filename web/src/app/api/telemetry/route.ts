@@ -35,7 +35,7 @@ export async function GET() {
 
   return NextResponse.json({
     status: "ok",
-    modelVersion: "ahmed2015-int8-v1",
+    modelVersion: "abdullah-reid-int8-v1",
     storage: process.env.DATABASE_URL ? "postgres_configured" : "session_memory",
     totalPredictions: total,
     samePersonRate: total > 0 ? Number((sameCount / total).toFixed(4)) : null,
@@ -70,7 +70,7 @@ export async function POST(req: Request) {
       probSame,
       prediction: probSame >= 0.5 ? "SAME_PERSON" : "DIFFERENT_PEOPLE",
       latencyMs: Number.isFinite(latencyMs) ? Math.round(latencyMs) : 0,
-      modelVersion: "ahmed2015-int8-v1",
+      modelVersion: "abdullah-reid-int8-v1",
     };
     const store = getStore();
     store.push(record);

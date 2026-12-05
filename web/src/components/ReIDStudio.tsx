@@ -746,13 +746,13 @@ export default function ReIDStudio() {
         <div>
           <div className="inline-flex items-center gap-2 rounded-full bg-sky-500/10 px-3 py-1 text-xs font-medium text-sky-300 ring-1 ring-sky-500/25">
             <Cpu className="h-3.5 w-3.5" />
-            Ahmed et al. (CVPR 2015) · 2.35 MB INT8 ONNX · Labs 11–16
+            Abdullah Re-ID · 2.35 MB INT8 ONNX · Labs 11–16
           </div>
           <h1 className="mt-2 text-2xl font-bold tracking-tight text-white sm:text-3xl">
-            Person Re-Identification Studio
+            Abdullah Re-ID
           </h1>
           <p className="mt-1 text-xs text-slate-400 sm:text-sm">
-            Upload or capture two person photos — or scan any video — to verify identity on-device at $0 server cost.
+            Person Re-Identification Studio — upload or capture photos or scan any video on-device at $0 server cost.
           </p>
         </div>
 
@@ -1299,7 +1299,7 @@ export default function ReIDStudio() {
 
           {/* Lab 16 Model Card */}
           <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 text-xs leading-relaxed text-slate-300">
-            <h2 className="text-base font-bold text-white">Model Card — AhmedReIDNet (CVPR 2015)</h2>
+            <h2 className="text-base font-bold text-white">Model Card — Abdullah Re-ID (CVPR 2015 Architecture)</h2>
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
               <div>
                 <p><strong>Architecture:</strong> Tied Conv1/Conv2 → Cross-Input Neighborhood Differences (5×5) → Patch Summary → Across-Patch → FC(500) → Softmax(2)</p>

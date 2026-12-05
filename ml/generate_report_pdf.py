@@ -161,8 +161,8 @@ def _render_pdf(report: dict, charts: dict[str, Path]):
         rightMargin=0.55 * inch,
         topMargin=0.45 * inch,
         bottomMargin=0.45 * inch,
-        title="Person Re-Identification Project Report & Free Deployment Guide",
-        author="Antigravity Project Build",
+        title="Abdullah Re-ID Project Report & Free Deployment Guide",
+        author="Abdullah Re-ID Project",
     )
 
     styles = getSampleStyleSheet()
@@ -241,7 +241,7 @@ def _render_pdf(report: dict, charts: dict[str, Path]):
     story = []
 
     # Page 1: Title, Summary, File Map
-    story.append(Paragraph("Person Re-Identification Project Report &amp; Zero-Cost Deployment Guide", title_style))
+    story.append(Paragraph("Abdullah Re-ID — Project Report &amp; Zero-Cost Deployment Guide", title_style))
     story.append(
         Paragraph(
             "Complete implementation of Ahmed, Jones &amp; Marks (CVPR 2015) on the CUHK03 dataset, "

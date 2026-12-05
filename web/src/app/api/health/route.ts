@@ -3,9 +3,9 @@ import { NextResponse } from "next/server";
 export async function GET() {
   return NextResponse.json({
     status: "healthy",
-    service: "Ahmed Re-ID (CVPR 2015) INT8 Web & Video Studio",
+    service: "Abdullah Re-ID INT8 Web & Video Studio",
     model: {
-      name: "AhmedReIDNet",
+      name: "AbdullahReID-CVPR2015",
       parameters: 2308147,
       quantization: "UINT8",
       inputShape: [1, 3, 160, 60],
