@@ -166,8 +166,8 @@ export async function downloadPhotoComparisonPdf(input: PhotoReportInput): Promi
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9.8);
   const reason = input.result.isSamePerson
-    ? "The Ahmed et al. (CVPR 2015) Cross-Input Neighborhood Differences network detected strong local clothing and silhouette alignment across both 60x160 crops."
-    : "The Ahmed et al. (CVPR 2015) network detected distinct appearance differences across upper and lower body patch summary layers.";
+    ? "The Abdullah Re-ID Cross-Input Neighborhood Differences network detected strong local clothing and silhouette alignment across both 60x160 crops."
+    : "The Abdullah Re-ID network detected distinct appearance differences across upper and lower body patch summary layers.";
   const lines = doc.splitTextToSize(reason, pageW - 28);
   doc.text(lines, 14, 185);
 
