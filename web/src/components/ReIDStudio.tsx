@@ -10,6 +10,7 @@ import {
   Copy,
   Cpu,
   Download,
+  FileDown,
   Film,
   ImagePlus,
   Loader2,
@@ -24,6 +25,10 @@ import {
   Upload,
   XCircle,
 } from "lucide-react";
+import {
+  downloadPhotoComparisonPdf,
+  downloadVideoScanPdf,
+} from "@/lib/pdfReport";
 import {
   CROP_PRESETS,
   CropPreset,
@@ -46,6 +51,7 @@ interface BeforeInstallPromptEvent extends Event {
 interface MediaSlot {
   kind: "empty" | "image" | "video";
   mediaUrl: string | null;
+  snapshotUrl: string | null;
   crop: CropPreset;
   preview60x160: string | null;
   tensorData: Float32Array | null;
@@ -67,6 +73,7 @@ const HISTORY_STORAGE_KEY = "ahmed_reid_history_v1";
 const emptySlot = (label: string): MediaSlot => ({
   kind: "empty",
   mediaUrl: null,
+  snapshotUrl: null,
   crop: "full",
   preview60x160: null,
   tensorData: null,
@@ -128,6 +135,7 @@ export default function ReIDStudio() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [result, setResult] = useState<(ReIDPrediction & { predictionId?: string; feedback?: boolean }) | null>(null);
   const [copied, setCopied] = useState(false);
+  const [pdfBusy, setPdfBusy] = useState(false);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [isInstalled, setIsInstalled] = useState(false);
@@ -318,6 +326,7 @@ export default function ReIDStudio() {
     setter({
       kind: "image",
       mediaUrl: url,
+      snapshotUrl: url,
       crop,
       preview60x160: pre.previewDataUrl,
       tensorData: pre.tensorData,
@@ -341,6 +350,7 @@ export default function ReIDStudio() {
       setter({
         kind: "video",
         mediaUrl: url,
+        snapshotUrl: null,
         crop: "center",
         preview60x160: null,
         tensorData: null,
@@ -354,6 +364,20 @@ export default function ReIDStudio() {
       await updateSlotImage(url, "full", setter, label);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Could not process selected media");
+    }
+  };
+
+  const grabVideoSnapshotUrl = (videoEl: HTMLVideoElement): string | null => {
+    try {
+      const c = document.createElement("canvas");
+      c.width = Math.min(480, videoEl.videoWidth || 320);
+      c.height = Math.round((c.width * (videoEl.videoHeight || 240)) / Math.max(1, videoEl.videoWidth || 320));
+      const ctx = c.getContext("2d");
+      if (!ctx) return null;
+      ctx.drawImage(videoEl, 0, 0, c.width, c.height);
+      return c.toDataURL("image/jpeg", 0.85);
+    } catch {
+      return null;
     }
   };
 
@@ -372,9 +396,11 @@ export default function ReIDStudio() {
       }
     } else if (slot.kind === "video" && videoEl && videoEl.videoWidth > 0) {
       const pre = extractPreprocessedTensor(videoEl, CROP_PRESETS[crop]);
+      const snap = grabVideoSnapshotUrl(videoEl);
       setter((prev) => ({
         ...prev,
         crop,
+        snapshotUrl: snap,
         preview60x160: pre.previewDataUrl,
         tensorData: pre.tensorData,
         capturedTimeSec: Number(videoEl.currentTime.toFixed(1)),
@@ -397,8 +423,10 @@ export default function ReIDStudio() {
     setResult(null);
     try {
       const pre = extractPreprocessedTensor(videoEl, CROP_PRESETS[slot.crop]);
+      const snap = grabVideoSnapshotUrl(videoEl);
       setter((prev) => ({
         ...prev,
+        snapshotUrl: snap,
         preview60x160: pre.previewDataUrl,
         tensorData: pre.tensorData,
         capturedTimeSec: Number(videoEl.currentTime.toFixed(1)),
@@ -510,6 +538,48 @@ export default function ReIDStudio() {
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     } catch {}
+  };
+
+  const handleDownloadPhotoPdf = async () => {
+    if (!result) return;
+    setPdfBusy(true);
+    try {
+      await downloadPhotoComparisonPdf({
+        slotALabel: slotA.label,
+        slotAImageUrl: slotA.snapshotUrl,
+        slotACropUrl: slotA.preview60x160,
+        slotACropPreset: slotA.crop,
+        slotBLabel: slotB.label,
+        slotBImageUrl: slotB.snapshotUrl,
+        slotBCropUrl: slotB.preview60x160,
+        slotBCropPreset: slotB.crop,
+        result,
+      });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Could not generate PDF report");
+    } finally {
+      setPdfBusy(false);
+    }
+  };
+
+  const handleDownloadVideoPdf = async () => {
+    if (timeline.length === 0) return;
+    setPdfBusy(true);
+    try {
+      await downloadVideoScanPdf({
+        targetImageUrl: targetSlot.snapshotUrl,
+        targetCropUrl: targetSlot.preview60x160,
+        targetCropPreset: targetSlot.crop,
+        videoDurationSec: videoDuration,
+        stepSec,
+        smartMultiCrop,
+        timeline,
+      });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Could not generate video PDF report");
+    } finally {
+      setPdfBusy(false);
+    }
   };
 
   const triggerInstall = async () => {
@@ -941,13 +1011,23 @@ export default function ReIDStudio() {
                     </button>
                   </div>
 
-                  <button
-                    onClick={copyResultText}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700"
-                  >
-                    {copied ? <ClipboardCheck className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-                    {copied ? "Copied!" : "Copy Result"}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      onClick={copyResultText}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700"
+                    >
+                      {copied ? <ClipboardCheck className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                      {copied ? "Copied!" : "Copy Result"}
+                    </button>
+                    <button
+                      onClick={handleDownloadPhotoPdf}
+                      disabled={pdfBusy}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-sky-400 disabled:opacity-50"
+                    >
+                      {pdfBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileDown className="h-3.5 w-3.5" />}
+                      Download PDF Report
+                    </button>
+                  </div>
                 </div>
               </section>
             )}
@@ -1112,10 +1192,20 @@ export default function ReIDStudio() {
           {timeline.length > 0 && (
             <div aria-live="polite" className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-4 shadow-xl">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-sm font-bold text-white sm:text-base">
-                  Video Timeline Heatmap ({timeline.length} sampled timestamps · {videoDuration.toFixed(1)}s)
-                </h2>
-                <span className="text-xs text-slate-400">Tap any bar or card to jump video</span>
+                <div>
+                  <h2 className="text-sm font-bold text-white sm:text-base">
+                    Video Timeline Heatmap ({timeline.length} sampled timestamps · {videoDuration.toFixed(1)}s)
+                  </h2>
+                  <span className="text-xs text-slate-400">Tap any bar or card to jump video</span>
+                </div>
+                <button
+                  onClick={handleDownloadVideoPdf}
+                  disabled={pdfBusy}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-3.5 py-2 text-xs font-semibold text-slate-950 shadow transition hover:bg-sky-400 disabled:opacity-50"
+                >
+                  {pdfBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileDown className="h-3.5 w-3.5" />}
+                  Download PDF Report
+                </button>
               </div>
 
               <div className="flex h-12 items-end gap-1 rounded-xl bg-slate-950/80 p-2">
