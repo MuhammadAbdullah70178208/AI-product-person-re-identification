@@ -2,7 +2,7 @@
 
 - **Live Web & Mobile App (Vercel — `abdullah`):** https://abdullah-mu-nine.vercel.app
 - **GitHub Repository:** https://github.com/MuhammadAbdullah70178208/AI-product-person-re-identification
-- **Beginner Guide & Report PDF:** [Ahmed_ReID_Complete_Guide_Report.pdf](./Ahmed_ReID_Complete_Guide_Report.pdf)
+- **Beginner Guide & Report PDF:** [Abdullah_ReID.pdf](./Abdullah_ReID.pdf)
 
 Slim, zero-server-cost PyTorch + INT8 ONNX + Next.js Progressive Web App (PWA) for:
 **"An Improved Deep Learning Architecture for Person Re-Identification"** (Ejaz Ahmed, Michael Jones, Tim K. Marks — CVPR 2015) trained on **CUHK03**.
@@ -17,7 +17,7 @@ Slim, zero-server-cost PyTorch + INT8 ONNX + Next.js Progressive Web App (PWA) f
 - `ml/model.py` — Exact `2,308,147`-parameter PyTorch architecture.
 - `ml/dataset.py` — Strictly identity-disjoint CUHK03 split + `60×160` preprocessing.
 - `ml/train.py` — Training, Hard Negative Mining, evaluation, and INT8 ONNX export.
-- `ml/generate_report_pdf.py` — Builds `Ahmed_ReID_Complete_Guide_Report.pdf`.
+- `ml/generate_report_pdf.py` — Builds `Abdullah_ReID.pdf`.
 - `web/` — Static Next.js PWA (`output: "export"`, `onnxruntime-web/wasm`).
 
 ## Quick Commands

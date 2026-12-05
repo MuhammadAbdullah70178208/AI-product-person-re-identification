@@ -1,6 +1,6 @@
 """
 Generates a comprehensive, beginner-friendly PDF report & deployment manual:
-  d:/RESEARCH/Ahmed_ReID_Complete_Guide_Report.pdf
+  d:/RESEARCH/Abdullah_ReID.pdf
 
 Reads actual verified metrics from ml/artifacts/training_report.json and
 generates clean matplotlib charts embedded into a styled ReportLab PDF.
@@ -36,7 +36,7 @@ from reportlab.platypus import (
 
 ROOT = Path(__file__).resolve().parent.parent
 REPORT_JSON = ROOT / "ml" / "artifacts" / "training_report.json"
-PDF_OUT = ROOT / "Ahmed_ReID_Complete_Guide_Report.pdf"
+PDF_OUT = ROOT / "Abdullah_ReID.pdf"
 
 
 def make_charts(report: dict, charts_dir: Path) -> dict[str, Path]:
