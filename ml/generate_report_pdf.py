@@ -467,6 +467,28 @@ def _render_pdf(report: dict, charts: dict[str, Path]):
         )
     )
 
+    story.append(PageBreak())
+
+    # Page 4: AI-101L Labs 11-16 Alignment Summary
+    story.append(Paragraph("7. AI-101L Course Alignment (Labs 11 - 16 &amp; Capstone)", h1))
+    story.append(
+        Paragraph(
+            "This project implements the full AI Product Engineering lifecycle (Phase D &amp; Phase E of the "
+            "AI-101L Laboratory Manual) for the Ahmed et al. (CVPR 2015) Person Re-Identification model:",
+            body,
+        )
+    )
+    labs_table = [
+        ["Lab", "Manual Requirement", "Implemented in This Project"],
+        ["Lab 11 (UI/UX)", "Persona, User Flow, 5 AI UI States, Accessibility & Disclaimer", "ReIDStudio.tsx implements Empty, Skeleton Loading, Success (verbal confidence + reason), Low-Confidence (<65% close call), and Error+Retry states; visible labels & CUHK03 educational disclaimer."],
+        ["Lab 12 (Front-End)", "Next.js TypeScript + Tailwind, Fetch API, Copy Result, Session History", "Typed ONNX inference + /api/telemetry client, Copy Result clipboard button, Last-5 Comparison History, plus Photo, Video Frame Grab, and Video Timeline Search."],
+        ["Lab 13 (Git & CI)", "Clean monorepo, .gitignore (no secrets/data), GitHub Actions CI", ".gitignore excludes .env and 2.9 GB archive/; .github/workflows/ci.yml runs Python syntax checks, TypeScript lint, and Next.js build on every push/PR."],
+        ["Lab 14 (Telemetry & DB)", "/health, /telemetry prediction & feedback logging, operational stats", "/api/health and /api/telemetry record mode, latency, probabilities, and Helpful/Not-Helpful feedback (ready for Neon PostgreSQL via DATABASE_URL)."],
+        ["Lab 15 (Vercel)", "Production URL, HTTPS, zero-warning build, multi-device verify", "Live at https://abdullah-mu-nine.vercel.app (2.35 MB INT8 ONNX + PWA offline Service Worker, verified on desktop & mobile)."],
+        ["Lab 16 (Capstone)", "PSI Drift Detection, Model Card, Responsible AI Risk Register", "Monitor & Model Card tab computes live 5-bin Population Stability Index (PSI) drift and displays the full Model Card & 4-row Risk Register."],
+    ]
+    story.append(styled_table(labs_table, col_widths=[1.05 * inch, 2.05 * inch, page_w - 3.1 * inch]))
+
     doc.build(story)
     print(f"PDF report generated: {PDF_OUT}")
 

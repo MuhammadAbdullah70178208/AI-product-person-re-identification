@@ -1,11 +1,19 @@
-import * as ort from "onnxruntime-web/wasm";
+import type * as OrtNS from "onnxruntime-web/wasm";
 
 export const MODEL_IMG_WIDTH = 60;
 export const MODEL_IMG_HEIGHT = 160;
 export const MODEL_URL = "/models/reid_ahmed2015.onnx";
 export const ORT_WASM_CDN = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/";
 
-let sessionPromise: Promise<ort.InferenceSession> | null = null;
+let ortPromise: Promise<typeof OrtNS> | null = null;
+let sessionPromise: Promise<OrtNS.InferenceSession> | null = null;
+
+async function getOrt(): Promise<typeof OrtNS> {
+  if (!ortPromise) {
+    ortPromise = import("onnxruntime-web/wasm");
+  }
+  return ortPromise;
+}
 
 export interface CropBox {
   x: number; // normalized [0..1]
@@ -44,12 +52,13 @@ export const CROP_PRESETS: Record<CropPreset, CropBox> = {
   right: { x: 0.51, y: 0.04, w: 0.45, h: 0.92, label: "Right" },
 };
 
-export async function getReIDSession(): Promise<ort.InferenceSession> {
+export async function getReIDSession(): Promise<OrtNS.InferenceSession> {
   if (!sessionPromise) {
-    ort.env.wasm.wasmPaths = ORT_WASM_CDN;
-    // Single-threaded WASM works everywhere (static Vercel, iOS Safari, Android Chrome) without COOP/COEP
-    ort.env.wasm.numThreads = 1;
     sessionPromise = (async () => {
+      const ort = await getOrt();
+      ort.env.wasm.wasmPaths = ORT_WASM_CDN;
+      // Single-threaded WASM works everywhere (static Vercel, iOS Safari, Android Chrome) without COOP/COEP
+      ort.env.wasm.numThreads = 1;
       const resp = await fetch(MODEL_URL);
       if (!resp.ok) {
         throw new Error(`Model fetch failed: HTTP ${resp.status}`);
@@ -143,7 +152,7 @@ export async function runPairInference(
   img1Data: Float32Array,
   img2Data: Float32Array
 ): Promise<ReIDPrediction> {
-  const session = await getReIDSession();
+  const [ort, session] = await Promise.all([getOrt(), getReIDSession()]);
   const t1 = new ort.Tensor("float32", img1Data, [1, 3, MODEL_IMG_HEIGHT, MODEL_IMG_WIDTH]);
   const t2 = new ort.Tensor("float32", img2Data, [1, 3, MODEL_IMG_HEIGHT, MODEL_IMG_WIDTH]);
 

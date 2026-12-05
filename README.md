@@ -10,6 +10,7 @@ Slim, zero-server-cost PyTorch + INT8 ONNX + Next.js Progressive Web App (PWA) f
 ## Features
 - **Compare Photos / Video Frames:** Compare two photos (Gallery or Camera) or grab frames from uploaded videos, with `Full / Center / Left / Right` crop presets and live `60×160` network input preview.
 - **Search Person in Video:** Upload any `.mp4 / .webm / .mov` video (or try the built-in 4s synthetic demo video) to scan the timeline with **Smart Multi-Crop** (`Left / Center / Right / Full`) and jump directly to matching timestamps.
+- **Labs 11–16 Engineering:** 5 explicit AI UI states (Empty, Skeleton Loading, Success with verbal confidence, Low-Confidence close call, Error+Retry), `/api/health` + `/api/telemetry` feedback & stats, live PSI Drift & Model Card tab, and GitHub Actions CI (`.github/workflows/ci.yml`).
 - **Ultra-Slim 2.35 MB INT8 Model:** Quantized `2,308,147`-parameter ONNX model (`80.28%` accuracy, `81.13%` F1 on `8,440` unseen test pairs) running 100% locally in WebAssembly.
 
 ## Minimal Project Structure

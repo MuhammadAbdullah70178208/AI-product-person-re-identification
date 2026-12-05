@@ -16,6 +16,9 @@ web/out/
 web/.vercel/
 web/public/wasm/
 
+web/tsconfig.tsbuildinfo
+*.tsbuildinfo
+
 # Capacitor native build outputs
 web/android/
 web/ios/

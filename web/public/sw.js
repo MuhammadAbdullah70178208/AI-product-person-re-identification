@@ -1,6 +1,5 @@
-const CACHE_NAME = "ahmed-reid-v3";
-const CORE_ASSETS = [
-  "/",
+const CACHE_NAME = "ahmed-reid-v4";
+const MODEL_ASSETS = [
   "/manifest.json",
   "/models/reid_ahmed2015.onnx",
   "/icons/icon-192.png",
@@ -9,7 +8,7 @@ const CORE_ASSETS = [
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(CORE_ASSETS)).then(() => self.skipWaiting())
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(MODEL_ASSETS)).then(() => self.skipWaiting())
   );
 });
 
@@ -25,19 +24,42 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
   const url = new URL(event.request.url);
-  const allowExternalWasm = url.origin === "https://cdn.jsdelivr.net" && url.pathname.includes("onnxruntime-web");
-  if (url.origin !== self.location.origin && !allowExternalWasm) return;
+  if (url.pathname.startsWith("/api/")) return;
 
-  event.respondWith(
-    caches.match(event.request).then((cached) => {
-      if (cached) return cached;
-      return fetch(event.request).then((response) => {
-        if (response && response.status === 200) {
-          const clone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
-        }
-        return response;
-      });
-    })
-  );
+  const isModelOrWasm =
+    url.pathname.startsWith("/models/") ||
+    url.pathname.startsWith("/icons/") ||
+    (url.origin === "https://cdn.jsdelivr.net" && url.pathname.includes("onnxruntime-web"));
+
+  if (isModelOrWasm) {
+    // Cache-first for immutable model/WASM assets
+    event.respondWith(
+      caches.match(event.request).then((cached) => {
+        if (cached) return cached;
+        return fetch(event.request).then((response) => {
+          if (response && response.status === 200) {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+          }
+          return response;
+        });
+      })
+    );
+    return;
+  }
+
+  // Network-first for HTML & JS chunks so deployments never get stuck on stale HTML
+  if (url.origin === self.location.origin) {
+    event.respondWith(
+      fetch(event.request)
+        .then((response) => {
+          if (response && response.status === 200) {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+          }
+          return response;
+        })
+        .catch(() => caches.match(event.request))
+    );
+  }
 });
