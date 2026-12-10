@@ -4,28 +4,46 @@
 
 :root {
   color-scheme: light;
-  --font-headline: "Zilla Slab", Georgia, serif;
-  --font-body: "Recursive", system-ui, sans-serif;
-  --font-mono: "Spline Sans Mono", ui-monospace, monospace;
-  --primary: #006763;
+  --font-display: "Geist", system-ui, sans-serif;
+  --font-body: "Fira Sans", system-ui, sans-serif;
+  --font-mono: "Fira Code", ui-monospace, monospace;
+
+  --success: #166534;
+  --on-success: #ffffff;
+  --success-container: #dcfce7;
+  --on-success-container: #14532d;
+
+  --primary: #005590;
   --on-primary: #ffffff;
-  --primary-container: #00837d;
-  --secondary: #37608f;
-  --secondary-container: #a1c9fe;
-  --tertiary: #914724;
+  --primary-container: #006eb8;
+  --on-primary-container: #e2edff;
+
+  --secondary: #825500;
+  --on-secondary: #ffffff;
+  --secondary-container: #ffc16a;
+  --on-secondary-container: #774d00;
+
+  --tertiary: #666000;
   --on-tertiary: #ffffff;
+
   --error: #ba1a1a;
   --error-container: #ffdad6;
   --on-error-container: #93000a;
-  --surface: #f6faf9;
-  --surface-low: #f0f5f3;
+
+  --surface: #fef7ff;
   --surface-lowest: #ffffff;
-  --surface-container: #eaefed;
-  --surface-highest: #dfe3e2;
-  --on-surface: #171d1c;
-  --on-surface-variant: #3d4948;
-  --outline: #6d7a78;
-  --outline-variant: #bcc9c7;
+  --surface-low: #f9f1ff;
+  --surface-container: #f4eaff;
+  --surface-high: #efe3ff;
+  --surface-highest: #eaddff;
+  --surface-variant: #dce3ef;
+
+  --on-surface: #211142;
+  --on-surface-variant: #404751;
+  --outline: #717782;
+  --outline-variant: #c0c7d3;
+  --inverse-surface: #362858;
+  --inverse-on-surface: #f6edff;
 }
 
 body {

@@ -1,11 +1,11 @@
 {
-  "name": "Abdullah Re-ID Workbench",
+  "name": "Abdullah Re-ID Lab",
   "short_name": "Abdullah Re-ID",
-  "description": "On-device Person Re-Identification workbench for photos and videos using INT8 ONNX Runtime Web.",
+  "description": "On-device Person Re-Identification query & video console powered by INT8 ONNX Runtime Web.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#F6FAF9",
-  "theme_color": "#006763",
+  "background_color": "#FEF7FF",
+  "theme_color": "#005590",
   "orientation": "portrait-primary",
   "icons": [
     {

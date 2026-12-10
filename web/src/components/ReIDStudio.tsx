@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ImagePlus, RefreshCw, ScanSearch } from "lucide-react";
+import { ArrowLeftRight, RefreshCw } from "lucide-react";
 import {
   computePsi,
   type EvalDataset,
@@ -23,9 +23,12 @@ import {
   scanVideoForPerson,
   type VideoScanMatch,
 } from "@/lib/reidInference";
+import BottomEvaluationStrip from "./BottomEvaluationStrip";
+import DatasetMetricsStrip from "./DatasetMetricsStrip";
 import ImagePairUploader from "./ImagePairUploader";
-import LayerFeatureVisualizer from "./LayerFeatureVisualizer";
 import LiveCameraModal from "./LiveCameraModal";
+import NeighborhoodDiffGrid from "./NeighborhoodDiffGrid";
+import PipelineScrubber from "./PipelineScrubber";
 import RankedGalleryPanel, { type GalleryCandidateItem } from "./RankedGalleryPanel";
 import SimilarityScoreCard from "./SimilarityScoreCard";
 import TopUtilityBar from "./TopUtilityBar";
@@ -51,16 +54,15 @@ const emptySlot = (label: string): MediaSlot => ({
 });
 
 export default function ReIDStudio() {
-  const [workbenchMode, setWorkbenchMode] = useState<"compare" | "videoSearch">("compare");
   const [dataset, setDataset] = useState<EvalDataset>("CUHK03");
   const [swapped, setSwapped] = useState(false);
 
-  const [slotA, setSlotA] = useState<MediaSlot>(() => emptySlot("Query · Cam A"));
-  const [slotB, setSlotB] = useState<MediaSlot>(() => emptySlot("Candidate · Cam B"));
+  const [slotA, setSlotA] = useState<MediaSlot>(() => emptySlot("View 01"));
+  const [slotB, setSlotB] = useState<MediaSlot>(() => emptySlot("Candidate 01"));
   const videoRefA = useRef<HTMLVideoElement | null>(null);
   const videoRefB = useRef<HTMLVideoElement | null>(null);
 
-  const [targetSlot, setTargetSlot] = useState<MediaSlot>(() => emptySlot("Target Person"));
+  const [targetSlot, setTargetSlot] = useState<MediaSlot>(() => emptySlot("Reference"));
   const targetVideoRef = useRef<HTMLVideoElement | null>(null);
   const [searchVideoUrl, setSearchVideoUrl] = useState<string | null>(null);
   const [stepSec, setStepSec] = useState<number>(1);
@@ -104,12 +106,7 @@ export default function ReIDStudio() {
 
   const getSlotMeta = (which: "A" | "B" | "target") => ({
     setter: which === "A" ? setSlotA : which === "B" ? setSlotB : setTargetSlot,
-    label:
-      which === "A"
-        ? "Query · Cam A"
-        : which === "B"
-        ? "Candidate · Cam B"
-        : "Target Person",
+    label: which === "A" ? "Probe Cam A" : which === "B" ? "Gallery Cam B" : "Target Person",
   });
 
   const scoreGallery = async (
@@ -142,7 +139,7 @@ export default function ReIDStudio() {
           preview60x160: active.preview60x160,
           tensorData: active.tensorData,
           capturedTimeSec: null,
-          label: `Candidate · ${active.label}`,
+          label: active.label,
         });
         setResult(active.prediction);
       }
@@ -219,7 +216,7 @@ export default function ReIDStudio() {
         preview60x160: queryPre.previewDataUrl,
         tensorData: queryPre.tensorData,
         capturedTimeSec: null,
-        label: "Query · Cam A",
+        label: "ID #0412",
       });
       setSlotB({
         kind: "image",
@@ -229,7 +226,7 @@ export default function ReIDStudio() {
         preview60x160: builtGallery[0].preview60x160,
         tensorData: builtGallery[0].tensorData,
         capturedTimeSec: null,
-        label: `Candidate · ${builtGallery[0].label}`,
+        label: builtGallery[0].label,
       });
 
       const ok = await initModel();
@@ -404,7 +401,7 @@ export default function ReIDStudio() {
     }
 
     try {
-      await updateSlotImage(url, "full", setter, label);
+      await updateSlotImage(url, "full", setter, file.name.replace(/\.[^.]+$/, "").slice(0, 18) || label);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Could not process selected media");
     }
@@ -486,14 +483,14 @@ export default function ReIDStudio() {
     setResult(null);
     const pair = createSyntheticTestPair(kind);
     await Promise.all([
-      updateSlotImage(pair.viewA, "full", setSlotA, "Query · Cam A"),
+      updateSlotImage(pair.viewA, "full", setSlotA, "Probe · Cam A"),
       updateSlotImage(pair.viewB, "full", setSlotB, "Candidate · Cam B"),
     ]);
   };
 
   const comparePair = async () => {
     if (!slotA.tensorData || !slotB.tensorData) {
-      setErrorMsg("Please select both Query (Cam A) and Candidate (Cam B) before comparing.");
+      setErrorMsg("Please select both Probe (Cam A) and Candidate (Cam B) before running query.");
       return;
     }
     setRunning(true);
@@ -525,7 +522,7 @@ export default function ReIDStudio() {
       preview60x160: item.preview60x160,
       tensorData: item.tensorData,
       capturedTimeSec: null,
-      label: `Candidate · ${item.label}`,
+      label: item.label,
     });
     if (slotA.tensorData && modelState === "ready") {
       setRunning(true);
@@ -573,10 +570,6 @@ export default function ReIDStudio() {
     }
   };
 
-  const handleSwapViews = () => {
-    setSwapped((prev) => !prev);
-  };
-
   const loadDemoVideo = async () => {
     setDemoLoading(true);
     setErrorMsg(null);
@@ -594,7 +587,7 @@ export default function ReIDStudio() {
 
   const startVideoScan = async () => {
     if (!targetSlot.tensorData || !searchVideoUrl) {
-      setErrorMsg("Please provide both a Target Person and a Search Video.");
+      setErrorMsg("Please provide both a Target Query Person and a Search Video.");
       return;
     }
     setScanning(true);
@@ -725,6 +718,23 @@ export default function ReIDStudio() {
   const setLeftSlot = swapped ? setSlotB : setSlotA;
   const setRightSlot = swapped ? setSlotA : setSlotB;
 
+  const conf = result ? Math.max(result.probSame, result.probDifferent) : 0;
+  const isCloseCall = result !== null && conf < 0.65;
+  const topVerdictText = !result
+    ? "READY"
+    : isCloseCall
+    ? "CLOSE CALL"
+    : result.isSamePerson
+    ? "TRUE POSITIVE"
+    : "TRUE NEGATIVE";
+  const topVerdictClass = !result
+    ? "border-outline-variant bg-surface-container text-on-surface-variant"
+    : isCloseCall
+    ? "border-secondary bg-secondary-container text-on-secondary-container"
+    : result.isSamePerson
+    ? "border-success bg-success-container text-on-success-container"
+    : "border-error bg-error-container text-on-error-container";
+
   return (
     <div className="flex min-h-screen flex-col">
       <TopUtilityBar
@@ -732,152 +742,189 @@ export default function ReIDStudio() {
         onSelectDataset={setDataset}
         modelState={modelState}
         onRetryModel={initModel}
-        onSwapViews={handleSwapViews}
-        canSwap={workbenchMode === "compare"}
+        onRunQuery={comparePair}
+        running={running}
+        canRunQuery={Boolean(slotA.tensorData && slotB.tensorData && modelState === "ready")}
         showInstall={Boolean(installPrompt && !isInstalled)}
         onInstallApp={triggerInstall}
       />
 
-      <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6">
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-          <div
-            role="tablist"
-            aria-label="Workbench Mode"
-            className="inline-flex items-center gap-1 rounded border border-outline-variant bg-surface-container p-1"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={workbenchMode === "compare"}
-              onClick={() => setWorkbenchMode("compare")}
-              className={`inline-flex items-center gap-1.5 rounded px-3.5 py-1.5 text-xs font-medium transition-colors duration-150 sm:text-sm ${
-                workbenchMode === "compare"
-                  ? "bg-surface-lowest text-primary"
-                  : "text-on-surface-variant hover:text-on-surface"
-              }`}
-            >
-              <ImagePlus className="h-4 w-4" />
-              Photo &amp; Frame Comparison
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={workbenchMode === "videoSearch"}
-              onClick={() => setWorkbenchMode("videoSearch")}
-              className={`inline-flex items-center gap-1.5 rounded px-3.5 py-1.5 text-xs font-medium transition-colors duration-150 sm:text-sm ${
-                workbenchMode === "videoSearch"
-                  ? "bg-surface-lowest text-primary"
-                  : "text-on-surface-variant hover:text-on-surface"
-              }`}
-            >
-              <ScanSearch className="h-4 w-4" />
-              Search Person in Video
-            </button>
-          </div>
-
-          {workbenchMode === "compare" && (
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => loadSampleCompare("same")}
-                className="rounded border border-outline-variant bg-surface-lowest px-3 py-1.5 text-xs font-medium text-on-surface transition-colors hover:bg-surface-low"
-              >
-                Load Matching Pair
-              </button>
-              <button
-                type="button"
-                onClick={() => loadSampleCompare("different")}
-                className="rounded border border-outline-variant bg-surface-lowest px-3 py-1.5 text-xs font-medium text-on-surface transition-colors hover:bg-surface-low"
-              >
-                Load Different Pair
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setSlotA(emptySlot("Query · Cam A"));
-                  setSlotB(emptySlot("Candidate · Cam B"));
-                  setSwapped(false);
-                  setResult(null);
-                  setErrorMsg(null);
-                }}
-                className="inline-flex items-center gap-1 rounded border border-outline-variant bg-surface-lowest px-2.5 py-1.5 text-xs font-medium text-on-surface-variant transition-colors hover:text-on-surface"
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-                Reset
-              </button>
-            </div>
-          )}
-        </div>
-
+      <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-6 px-4 py-6 sm:px-6">
         {errorMsg && (
           <div
             role="alert"
-            className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-md border border-error/30 bg-error-container px-4 py-3 text-xs text-on-error-container sm:text-sm"
+            className="flex flex-wrap items-center justify-between gap-2 rounded border border-error/40 bg-error-container px-4 py-3 text-xs text-on-error-container sm:text-sm"
           >
             <span>{errorMsg}</span>
             <button
               type="button"
               onClick={() => (modelState === "error" ? initModel() : setErrorMsg(null))}
-              className="rounded border border-error/40 bg-surface-lowest px-3 py-1 text-xs font-medium text-on-error-container hover:bg-surface-low"
+              className="rounded-sm border border-error/40 bg-surface-lowest px-3 py-1 font-mono text-xs font-medium text-on-error-container"
             >
               {modelState === "error" ? "Retry Model Load" : "Dismiss"}
             </button>
           </div>
         )}
 
-        {workbenchMode === "compare" ? (
-          <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
-            {/* Left 5 cols: Active Pair Inspector */}
-            <section
-              aria-label="Active pair inspector"
-              className="flex flex-col gap-5 rounded-md border border-outline-variant bg-surface-lowest p-5 sm:p-6 lg:col-span-5"
-            >
-              <header className="flex flex-col gap-1">
-                <h2 className="font-headline text-[22px] font-semibold leading-tight text-on-surface">
-                  Active Pair Comparison
-                </h2>
-                <p className="text-xs text-on-surface-variant">
-                  Paired RGB inputs normalized to 60 × 160 × 3 for Tied Conv 1.
-                </p>
-              </header>
+        <DatasetMetricsStrip
+          dataset={dataset}
+          totalRuns={monitorStats.total}
+          psiStatus={monitorStats.psiInfo.status}
+        />
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
-                <ImagePairUploader
-                  slot={leftView}
-                  tensorTag={swapped ? "g_i ∈ R^(12×37)" : "f_i ∈ R^(12×37)"}
-                  videoRef={leftRef}
-                  onSelectFile={(f) => handleMediaFile(f, leftKey)}
-                  onOpenCamera={() => openLiveCamera(leftKey)}
-                  onChangeCrop={(preset) =>
-                    handleCropChange(preset, leftView, setLeftSlot, leftRef.current)
-                  }
-                  onGrabVideoFrame={() =>
-                    captureVideoSlotFrame(leftView, setLeftSlot, leftRef.current)
-                  }
-                />
-                <ImagePairUploader
-                  slot={rightView}
-                  tensorTag={swapped ? "f_i ∈ R^(12×37)" : "g_i ∈ R^(12×37)"}
-                  videoRef={rightRef}
-                  onSelectFile={(f) => handleMediaFile(f, rightKey)}
-                  onOpenCamera={() => openLiveCamera(rightKey)}
-                  onChangeCrop={(preset) =>
-                    handleCropChange(preset, rightView, setRightSlot, rightRef.current)
-                  }
-                  onGrabVideoFrame={() =>
-                    captureVideoSlotFrame(rightView, setRightSlot, rightRef.current)
-                  }
-                />
+        {/* Video Portion & Camera Feed */}
+        <VideoSearchPanel
+          targetSlot={targetSlot}
+          targetVideoRef={targetVideoRef}
+          searchVideoRef={searchVideoRef}
+          searchVideoUrl={searchVideoUrl}
+          stepSec={stepSec}
+          smartMultiCrop={smartMultiCrop}
+          scanning={scanning}
+          scanProgress={scanProgress}
+          videoDuration={videoDuration}
+          timeline={timeline}
+          demoLoading={demoLoading}
+          pdfBusy={pdfBusy}
+          modelReady={modelState === "ready"}
+          onSelectTargetFile={(f) => handleMediaFile(f, "target")}
+          onOpenTargetCamera={() => openLiveCamera("target")}
+          onChangeTargetCrop={(preset) =>
+            handleCropChange(preset, targetSlot, setTargetSlot, targetVideoRef.current)
+          }
+          onGrabTargetFrame={() =>
+            captureVideoSlotFrame(targetSlot, setTargetSlot, targetVideoRef.current)
+          }
+          onSelectSearchVideo={(url) => {
+            setTimeline([]);
+            setSearchVideoUrl(url);
+          }}
+          onChangeStepSec={setStepSec}
+          onToggleMultiCrop={setSmartMultiCrop}
+          onLoadDemoVideo={loadDemoVideo}
+          onStartScan={startVideoScan}
+          onStopScan={() => scanAbortRef.current?.abort()}
+          onSeekVideo={seekSearchVideo}
+          onDownloadPdf={handleDownloadVideoPdf}
+        />
+
+        {/* Split-Stage Inspector: Cross-View Pair Comparison (8 cols) + Top-K Gallery Ranking (4 cols) */}
+        <section
+          aria-label="Cross-camera pair inspector"
+          className="grid grid-cols-1 items-stretch gap-6 lg:grid-cols-12"
+        >
+          <div className="flex flex-col gap-4 lg:col-span-8">
+            <article className="flex flex-col gap-5 rounded border border-outline-variant bg-surface-lowest p-5 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-outline-variant pb-3">
+                <div className="flex items-center gap-2">
+                  <span
+                    role="status"
+                    aria-label="Pair active"
+                    className="inline-block h-2 w-2 rounded-full bg-primary"
+                  />
+                  <h2 className="font-headline text-xl font-semibold text-on-surface">
+                    Cross-View Pair Comparison
+                  </h2>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    role="status"
+                    className={`inline-flex items-center rounded-sm border px-2 py-0.5 font-mono text-xs ${topVerdictClass}`}
+                  >
+                    {topVerdictText}
+                  </span>
+                  <span className="font-mono text-xl font-semibold text-primary tabular-nums">
+                    {result ? `${(result.probSame * 100).toFixed(1)}%` : "—"}
+                  </span>
+                </div>
               </div>
 
-              <button
-                type="button"
-                onClick={comparePair}
-                disabled={!slotA.tensorData || !slotB.tensorData || running || modelState !== "ready"}
-                className="w-full rounded bg-primary px-5 py-2.5 text-sm font-medium text-on-primary transition-colors hover:bg-primary-container disabled:cursor-not-allowed disabled:opacity-45"
-              >
-                {running ? "Analysing Features..." : "Compare Both Views"}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => loadSampleCompare("same")}
+                  className="cursor-pointer rounded-sm border border-outline-variant bg-surface-low px-2.5 py-1 font-mono text-xs text-on-surface transition-colors duration-100 hover:border-primary"
+                >
+                  Sample Same
+                </button>
+                <button
+                  type="button"
+                  onClick={() => loadSampleCompare("different")}
+                  className="cursor-pointer rounded-sm border border-outline-variant bg-surface-low px-2.5 py-1 font-mono text-xs text-on-surface transition-colors duration-100 hover:border-primary"
+                >
+                  Sample Diff
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSwapped((p) => !p)}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-sm border border-outline-variant bg-surface-low px-2.5 py-1 font-mono text-xs text-on-surface transition-colors duration-100 hover:border-primary"
+                >
+                  <ArrowLeftRight className="h-3 w-3 text-primary" />
+                  Swap Views
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSlotA(emptySlot("View 01"));
+                    setSlotB(emptySlot("Candidate 01"));
+                    setSelectedGalleryId(null);
+                    setSwapped(false);
+                    setResult(null);
+                    setErrorMsg(null);
+                  }}
+                  className="ml-auto inline-flex cursor-pointer items-center gap-1 rounded-sm border border-outline-variant bg-surface-low px-2.5 py-1 font-mono text-xs text-on-surface-variant transition-colors duration-100 hover:border-primary hover:text-on-surface"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  Reset
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 items-center gap-4 md:grid-cols-11">
+                <div className="md:col-span-4">
+                  <ImagePairUploader
+                    slot={leftView}
+                    headerTag={swapped ? "GALLERY · CAM-B" : "PROBE · CAM-A"}
+                    footerTag={swapped ? "Swapped B" : "View 01"}
+                    highlighted={swapped}
+                    videoRef={leftRef}
+                    onSelectFile={(f) => handleMediaFile(f, leftKey)}
+                    onOpenCamera={() => openLiveCamera(leftKey)}
+                    onChangeCrop={(preset) =>
+                      handleCropChange(preset, leftView, setLeftSlot, leftRef.current)
+                    }
+                    onGrabVideoFrame={() =>
+                      captureVideoSlotFrame(leftView, setLeftSlot, leftRef.current)
+                    }
+                  />
+                </div>
+
+                <div className="flex flex-col items-center justify-center gap-2 md:col-span-3">
+                  <NeighborhoodDiffGrid
+                    probSame={result ? result.probSame : null}
+                    swapped={swapped}
+                    mode="bridge"
+                  />
+                </div>
+
+                <div className="md:col-span-4">
+                  <ImagePairUploader
+                    slot={rightView}
+                    headerTag={swapped ? "PROBE · CAM-A" : "GALLERY · CAM-B"}
+                    footerTag={swapped ? "View 01" : "Candidate"}
+                    highlighted={!swapped}
+                    videoRef={rightRef}
+                    onSelectFile={(f) => handleMediaFile(f, rightKey)}
+                    onOpenCamera={() => openLiveCamera(rightKey)}
+                    onChangeCrop={(preset) =>
+                      handleCropChange(preset, rightView, setRightSlot, rightRef.current)
+                    }
+                    onGrabVideoFrame={() =>
+                      captureVideoSlotFrame(rightView, setRightSlot, rightRef.current)
+                    }
+                  />
+                </div>
+              </div>
 
               <SimilarityScoreCard
                 running={running}
@@ -890,23 +937,23 @@ export default function ReIDStudio() {
               />
 
               {history.length > 0 && (
-                <div className="border-t border-outline-variant pt-4">
-                  <h3 className="mb-2 text-[11px] font-medium uppercase tracking-wider text-on-surface-variant">
-                    Recent Comparisons (Last 5)
-                  </h3>
+                <div className="border-t border-outline-variant pt-3">
+                  <div className="mb-2 font-mono text-[11px] text-on-surface-variant">
+                    RECENT COMPARISONS (LAST 5)
+                  </div>
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                     {history.slice(0, 5).map((h) => (
                       <div
                         key={h.id}
-                        className="rounded border border-outline-variant bg-surface-low p-2 text-xs"
+                        className="rounded-sm border border-outline-variant bg-surface-low p-2 font-mono text-xs tabular-nums"
                       >
-                        <div className="flex items-center justify-between font-mono font-semibold tabular-nums">
-                          <span className={h.probSame >= 0.5 ? "text-primary" : "text-error"}>
-                            {h.probSame >= 0.5 ? "Same" : "Diff"}
+                        <div className="flex items-center justify-between font-semibold">
+                          <span className={h.probSame >= 0.5 ? "text-success" : "text-error"}>
+                            {h.probSame >= 0.5 ? "SAME" : "DIFF"}
                           </span>
                           <span className="text-on-surface">{(h.probSame * 100).toFixed(0)}%</span>
                         </div>
-                        <div className="mt-0.5 font-mono text-[10px] text-on-surface-variant tabular-nums">
+                        <div className="mt-0.5 text-[10px] text-on-surface-variant">
                           {h.mode.replace("_", " ")} · {h.inferenceMs.toFixed(0)}ms
                         </div>
                       </div>
@@ -914,66 +961,25 @@ export default function ReIDStudio() {
                   </div>
                 </div>
               )}
-            </section>
 
-            {/* Right 7 cols: Ranked Gallery Candidates & Architecture / Benchmark Inspector */}
-            <div className="flex flex-col gap-6 lg:col-span-7">
-              <RankedGalleryPanel
-                dataset={dataset}
-                candidates={gallery}
-                selectedId={selectedGalleryId}
-                rankingBusy={rankingBusy}
-                canRank={Boolean(slotA.tensorData && modelState === "ready")}
-                onSelectCandidate={handleSelectGalleryCandidate}
-                onRankAll={() => {
-                  if (slotA.tensorData) void scoreGallery(slotA.tensorData, gallery, false);
-                }}
-                onAddPhotos={handleAddGalleryPhotos}
-              />
-              <LayerFeatureVisualizer
-                dataset={dataset}
-                probSame={result ? result.probSame : null}
-                swapped={swapped}
-                monitorStats={monitorStats}
-              />
-            </div>
+              <PipelineScrubber probSame={result ? result.probSame : null} swapped={swapped} />
+            </article>
           </div>
-        ) : (
-          <VideoSearchPanel
-            targetSlot={targetSlot}
-            targetVideoRef={targetVideoRef}
-            searchVideoRef={searchVideoRef}
-            searchVideoUrl={searchVideoUrl}
-            stepSec={stepSec}
-            smartMultiCrop={smartMultiCrop}
-            scanning={scanning}
-            scanProgress={scanProgress}
-            videoDuration={videoDuration}
-            timeline={timeline}
-            demoLoading={demoLoading}
-            pdfBusy={pdfBusy}
-            modelReady={modelState === "ready"}
-            onSelectTargetFile={(f) => handleMediaFile(f, "target")}
-            onOpenTargetCamera={() => openLiveCamera("target")}
-            onChangeTargetCrop={(preset) =>
-              handleCropChange(preset, targetSlot, setTargetSlot, targetVideoRef.current)
-            }
-            onGrabTargetFrame={() =>
-              captureVideoSlotFrame(targetSlot, setTargetSlot, targetVideoRef.current)
-            }
-            onSelectSearchVideo={(url) => {
-              setTimeline([]);
-              setSearchVideoUrl(url);
+
+          <RankedGalleryPanel
+            candidates={gallery}
+            selectedId={selectedGalleryId}
+            rankingBusy={rankingBusy}
+            canRank={Boolean(slotA.tensorData && modelState === "ready")}
+            onSelectCandidate={handleSelectGalleryCandidate}
+            onRankAll={() => {
+              if (slotA.tensorData) void scoreGallery(slotA.tensorData, gallery, false);
             }}
-            onChangeStepSec={setStepSec}
-            onToggleMultiCrop={setSmartMultiCrop}
-            onLoadDemoVideo={loadDemoVideo}
-            onStartScan={startVideoScan}
-            onStopScan={() => scanAbortRef.current?.abort()}
-            onSeekVideo={seekSearchVideo}
-            onDownloadPdf={handleDownloadVideoPdf}
+            onAddPhotos={handleAddGalleryPhotos}
           />
-        )}
+        </section>
+
+        <BottomEvaluationStrip monitorStats={monitorStats} />
       </main>
 
       {cameraTarget && (
@@ -982,8 +988,8 @@ export default function ReIDStudio() {
             cameraTarget === "target"
               ? "Target Person"
               : cameraTarget === "A"
-              ? "Query · Cam A"
-              : "Candidate · Cam B"
+              ? "Probe · Cam A"
+              : "Gallery · Cam B"
           }
           cameraErr={cameraErr}
           liveVideoRef={liveVideoRef}
@@ -999,13 +1005,9 @@ export default function ReIDStudio() {
       )}
 
       <footer className="border-t border-outline-variant bg-surface-lowest">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2 px-4 py-4 text-xs text-on-surface-variant sm:px-6">
-          <span>
-            Abdullah Re-ID · Educational research model trained on CUHK03 (80.28% test accuracy).
-          </span>
-          <span>
-            100% on-device WebAssembly inference · Install on Android Chrome or iOS Safari ($0).
-          </span>
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-4 font-mono text-xs text-on-surface-variant sm:px-6">
+          <span>Abdullah Re-ID Lab · CVPR 2015 Architecture · CUHK03 (80.28% test accuracy)</span>
+          <span>100% on-device WebAssembly · Install free PWA on Android Chrome / iOS Safari</span>
         </div>
       </footer>
     </div>

@@ -2,9 +2,9 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Abdullah Re-ID Workbench · CVPR 2015",
+  title: "Abdullah Re-ID Lab · CVPR 2015 Query Console",
   description:
-    "On-device Person Re-Identification workbench for photos and videos powered by INT8 ONNX Runtime Web.",
+    "On-device Person Re-Identification query & video console powered by INT8 ONNX Runtime Web.",
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
@@ -13,16 +13,16 @@ export const metadata: Metadata = {
   },
   icons: {
     icon: [
-      { url: "/icons/icon-192.png?v=12", sizes: "192x192", type: "image/png" },
-      { url: "/favicon.ico?v=12", sizes: "48x48" },
+      { url: "/icons/icon-192.png?v=13", sizes: "192x192", type: "image/png" },
+      { url: "/favicon.ico?v=13", sizes: "48x48" },
     ],
-    shortcut: "/favicon.ico?v=12",
-    apple: "/icons/icon-192.png?v=12",
+    shortcut: "/favicon.ico?v=13",
+    apple: "/icons/icon-192.png?v=13",
   },
 };
 
 export const viewport: Viewport = {
-  themeColor: "#006763",
+  themeColor: "#005590",
   width: "device-width",
   initialScale: 1,
 };
@@ -38,7 +38,7 @@ export default function RootLayout({
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link
-          href="https://fonts.googleapis.com/css2?family=Recursive:wght@400;500;600&family=Spline+Sans+Mono:wght@500;600&family=Zilla+Slab:wght@600&display=swap"
+          href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600&family=Fira+Sans:wght@400;600;700&family=Geist:wght@400;600;700&display=swap"
           rel="stylesheet"
         />
       </head>

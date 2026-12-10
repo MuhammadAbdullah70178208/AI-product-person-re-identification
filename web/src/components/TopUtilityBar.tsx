@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeftRight, Download, Loader2 } from "lucide-react";
+import { Download, Loader2, Play } from "lucide-react";
 import type { EvalDataset } from "@/data/reidArchitecture";
 
 interface TopUtilityBarProps {
@@ -8,8 +8,9 @@ interface TopUtilityBarProps {
   onSelectDataset: (ds: EvalDataset) => void;
   modelState: "idle" | "loading" | "ready" | "error";
   onRetryModel: () => void;
-  onSwapViews: () => void;
-  canSwap: boolean;
+  onRunQuery: () => void;
+  running: boolean;
+  canRunQuery: boolean;
   showInstall: boolean;
   onInstallApp: () => void;
 }
@@ -21,43 +22,41 @@ export default function TopUtilityBar({
   onSelectDataset,
   modelState,
   onRetryModel,
-  onSwapViews,
-  canSwap,
+  onRunQuery,
+  running,
+  canRunQuery,
   showInstall,
   onInstallApp,
 }: TopUtilityBarProps) {
   return (
-    <header className="sticky top-0 z-20 border-b border-outline-variant bg-surface-lowest">
-      <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
-        <div className="flex items-center gap-3">
+    <header className="border-b border-outline-variant bg-surface-lowest">
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
+        <div className="flex items-center gap-4">
           <img
             src="/icons/brand-logo.png"
-            alt="Abdullah Re-ID Workbench logo"
-            className="h-10 w-10 shrink-0 rounded border border-outline-variant bg-surface object-cover"
+            alt="Abdullah Re-ID Lab logo"
+            className="h-9 w-9 shrink-0 rounded border border-outline-variant bg-surface-lowest object-cover"
           />
           <div className="flex flex-col">
-            <div className="flex items-center gap-2">
-              <h1 className="font-headline text-[20px] font-semibold leading-tight text-on-surface sm:text-[22px]">
-                Abdullah Re-ID Workbench
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="font-display text-[26px] font-bold leading-none tracking-tight text-on-surface lg:text-[32px]">
+                Abdullah Re-ID Lab
               </h1>
-              <span
-                role="status"
-                className="inline-flex items-center rounded-sm bg-surface-container px-2 py-0.5 font-mono text-[11px] font-medium text-on-surface-variant tabular-nums"
-              >
-                CVPR 2015
+              <span className="font-mono text-xs text-on-surface-variant">
+                CVPR 2015 · 2.35 MB ONNX
               </span>
             </div>
-            <p className="text-xs text-on-surface-variant">
-              Cross-Input Neighborhood Differences · On-Device 2.35 MB INT8 ONNX
+            <p className="mt-0.5 text-xs text-on-surface-variant">
+              Cross-Camera Person Re-Identification Query &amp; Video Architecture Console
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-3">
           <div
-            role="group"
-            aria-label="Evaluation dataset"
-            className="inline-flex items-center gap-1 rounded border border-outline-variant bg-surface-container p-1"
+            role="tablist"
+            aria-label="Benchmark dataset"
+            className="inline-flex items-center gap-1 rounded border border-outline-variant bg-surface-low p-1"
           >
             {DATASETS.map((ds) => {
               const active = dataset === ds;
@@ -65,11 +64,13 @@ export default function TopUtilityBar({
                 <button
                   key={ds}
                   type="button"
+                  role="tab"
+                  aria-selected={active}
                   onClick={() => onSelectDataset(ds)}
-                  className={`rounded px-2.5 py-1 text-xs font-medium transition-colors duration-150 ${
+                  className={`cursor-pointer rounded-sm px-3 py-1.5 text-xs font-semibold transition-colors duration-100 sm:text-sm ${
                     active
-                      ? "bg-surface-lowest text-primary"
-                      : "text-on-surface-variant hover:text-on-surface"
+                      ? "bg-primary text-on-primary"
+                      : "text-on-surface-variant hover:bg-surface-lowest hover:text-on-surface"
                   }`}
                 >
                   {ds}
@@ -78,35 +79,34 @@ export default function TopUtilityBar({
             })}
           </div>
 
-          <div className="hidden items-center gap-2 rounded border border-outline-variant bg-surface-low px-3 py-1.5 sm:flex">
+          <div className="flex items-center gap-1.5 rounded border border-outline-variant bg-surface-low px-2.5 py-1.5 font-mono text-xs text-on-surface-variant">
             {modelState === "loading" ? (
-              <Loader2 className="h-3 w-3 animate-spin text-tertiary" />
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
             ) : (
               <span
-                aria-label="Model readiness"
-                className={`inline-block h-2.5 w-2.5 rounded-full ${
+                className={`inline-block h-2 w-2 rounded-full ${
                   modelState === "ready"
-                    ? "bg-primary"
+                    ? "bg-success"
                     : modelState === "error"
                     ? "bg-error"
                     : "bg-outline"
                 }`}
               />
             )}
-            <span className="font-mono text-[11px] font-medium text-on-surface-variant tabular-nums">
+            <span>
               {modelState === "ready"
-                ? "2,308,147 params · Ready"
+                ? "ONNX Ready"
                 : modelState === "loading"
-                ? "Loading 2.35 MB..."
+                ? "Loading..."
                 : modelState === "error"
                 ? "Model Error"
-                : "Initializing..."}
+                : "Init"}
             </span>
             {modelState === "error" && (
               <button
                 type="button"
                 onClick={onRetryModel}
-                className="ml-1 rounded bg-error-container px-2 py-0.5 text-[11px] font-medium text-on-error-container"
+                className="ml-1 rounded-sm bg-error-container px-1.5 py-0.5 text-[11px] font-medium text-on-error-container"
               >
                 Retry
               </button>
@@ -117,23 +117,26 @@ export default function TopUtilityBar({
             <button
               type="button"
               onClick={onInstallApp}
-              className="inline-flex items-center gap-1.5 rounded bg-primary px-3 py-2 text-xs font-medium text-on-primary transition-colors duration-150 hover:bg-primary-container"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded border border-outline-variant bg-surface-lowest px-3 py-2 text-xs font-semibold text-on-surface transition-colors duration-100 hover:border-primary"
             >
-              <Download className="h-3.5 w-3.5" />
+              <Download className="h-3.5 w-3.5 text-primary" />
               Install App
             </button>
           )}
 
-          {canSwap && (
-            <button
-              type="button"
-              onClick={onSwapViews}
-              className="inline-flex items-center justify-center gap-1.5 rounded border border-outline-variant bg-surface-lowest px-3 py-2 text-xs font-medium text-on-surface transition-colors duration-150 hover:bg-surface-low"
-            >
-              <ArrowLeftRight className="h-3.5 w-3.5 text-secondary" aria-hidden="true" />
-              Swap Views
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={onRunQuery}
+            disabled={!canRunQuery || running}
+            className="inline-flex cursor-pointer items-center justify-center gap-2 rounded border border-primary bg-primary px-4 py-2 text-sm font-semibold text-on-primary transition-colors duration-100 hover:bg-primary-container disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            {running ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Play className="h-4 w-4" aria-hidden="true" />
+            )}
+            <span>{running ? "Running..." : "Run Query"}</span>
+          </button>
         </div>
       </div>
     </header>

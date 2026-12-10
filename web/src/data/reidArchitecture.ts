@@ -22,117 +22,129 @@ export interface HistoryEntry {
   isHelpful?: boolean;
 }
 
-export interface LayerStageSpec {
-  id: string;
-  tag: string;
-  title: string;
-  kernel: string;
-  outputTensor: string;
-  weights: "Tied" | "Deterministic" | "Untied";
-  summary: string;
-  highlight?: boolean;
+export interface DatasetSummary {
+  name: string;
+  ids: string;
+  rank1: string;
+  delta: string;
+  tensor: string;
+  protocol: string;
+  protocolSub: string;
 }
 
-export const LAYER_STAGES: LayerStageSpec[] = [
+export const DATASET_SUMMARIES: Record<EvalDataset, DatasetSummary> = {
+  CUHK03: {
+    name: "CUHK03 (Labeled)",
+    ids: "1,360 IDs",
+    rank1: "54.74%",
+    delta: "+34.09% vs FPNN",
+    tensor: "60×160×3",
+    protocol: "HNM + 2.35 MB",
+    protocolSub: "80.28% ONNX Test",
+  },
+  CUHK01: {
+    name: "CUHK01 (100 Test IDs)",
+    ids: "971 IDs",
+    rank1: "65.00%",
+    delta: "+35.60% vs KISSME",
+    tensor: "60×160×3",
+    protocol: "Fine-tuned",
+    protocolSub: "lr 0.001",
+  },
+  VIPeR: {
+    name: "VIPeR (316 Test IDs)",
+    ids: "632 Pairs",
+    rank1: "34.81%",
+    delta: "+6.61% vs Deep Metric",
+    tensor: "48×128×3",
+    protocol: "Pre-train + FT",
+    protocolSub: "H-Flip Aug",
+  },
+};
+
+export interface PipelineStage {
+  index: number;
+  num: string;
+  shortTitle: string;
+  tensor: string;
+  desc: string;
+}
+
+export const PIPELINE_STAGES: PipelineStage[] = [
   {
-    id: "L1",
-    tag: "L1 · Tied Conv 1",
-    title: "20 × 5×5×3",
-    kernel: "5×5×3 → 20, pool 2×2",
-    outputTensor: "28 × 78 × 20 (×2)",
-    weights: "Tied",
-    summary: "Shared weights + 2×2 pool",
+    index: 0,
+    num: "01",
+    shortTitle: "Tied Conv 1",
+    tensor: "Tensor: 28×78×20 (20 filters, 5×5×3)",
+    desc: "Tied Convolution 1: shared weights extract low-level edge and color features from both 60×160×3 camera views, followed by 2×2 max pooling.",
   },
   {
-    id: "L2",
-    tag: "L2 · Tied Conv 2",
-    title: "25 × 5×5×20",
-    kernel: "5×5×20 → 25, pool 2×2",
-    outputTensor: "12 × 37 × 25 (×2)",
-    weights: "Tied",
-    summary: "Outputs 12×37×25 maps",
+    index: 1,
+    num: "02",
+    shortTitle: "Tied Conv 2",
+    tensor: "Tensor: 12×37×25 (25 filters, 5×5×20)",
+    desc: "Tied Convolution 2: computes mid-level spatial representations across both views before 2×2 max pooling.",
   },
   {
-    id: "L3",
-    tag: "L3 · Neighborhood Diff",
-    title: "K_i & K'_i (5×5)",
-    kernel: "5×5 neighborhood + ReLU",
-    outputTensor: "12 × 37 × 5 × 5 × 50",
-    weights: "Deterministic",
-    summary: "50 asymmetric ReLU maps",
-    highlight: true,
+    index: 2,
+    num: "03",
+    shortTitle: "Cross-Diff",
+    tensor: "Tensor: 12×37×25 (5×5 neighborhood)",
+    desc: "Cross-Input Neighborhood Differences: compares each 12×37×25 feature vector in Camera A against a 5×5 neighborhood in Camera B, producing 50 asymmetric difference maps invariant to local pose shifts.",
   },
   {
-    id: "L4",
-    tag: "L4 · Patch Summary",
-    title: "L & L' (stride 5)",
-    kernel: "5×5×25 → 25, stride 5",
-    outputTensor: "12 × 37 × 25 (L, L')",
-    weights: "Untied",
-    summary: "25×5×5×25 local summary",
+    index: 3,
+    num: "04",
+    shortTitle: "Patch Summary",
+    tensor: "Tensor: 12×37×25 (5×5 stride 5)",
+    desc: "Patch Summary Features (L, L'): summarizes each 5×5 neighborhood difference block into a compact local similarity descriptor across upper and lower body zones.",
   },
   {
-    id: "L5",
-    tag: "L5 · Across-Patch",
-    title: "M & M' (5×18×25)",
-    kernel: "3×3×25 → 25, pool 2×2",
-    outputTensor: "5 × 18 × 25 (M, M')",
-    weights: "Untied",
-    summary: "3×3 spatial integration",
+    index: 4,
+    num: "05",
+    shortTitle: "Across-Patch",
+    tensor: "Tensor: 5×18×25 (25 filters, 3×3×25)",
+    desc: "Across-Patch Features (M, M'): learns higher-order spatial relationships across neighboring body patches followed by 2×2 max pooling.",
   },
   {
-    id: "L6",
-    tag: "L6 · FC + Softmax",
-    title: "500 → 2 Classes",
-    kernel: "ReLU(500) → 2",
-    outputTensor: "p(Same), p(Diff)",
-    weights: "Untied",
-    summary: "Higher-order pair score",
+    index: 5,
+    num: "06",
+    shortTitle: "Softmax (2)",
+    tensor: "Tensor: 500 → 2 (Softmax)",
+    desc: "Higher-Order Relationships & Softmax: 500-unit fully connected layer outputs calibrated binary probability [Different ID, Same ID].",
   },
 ];
 
-export interface CmcBenchmarkRow {
-  dataset: EvalDataset;
-  label: string;
-  rank1: string;
-  rank5: string;
-  rank10: string;
-  priorSota: string;
-}
+export const CMC_METHODS = [
+  {
+    method: "Abdullah Re-ID (Ours + HNM)",
+    cuhk03: "54.74%",
+    cuhk01: "65.00%",
+    viper: "34.81%",
+    highlight: true,
+  },
+  {
+    method: "FPNN (Li et al.)",
+    cuhk03: "20.65%",
+    cuhk01: "27.87%",
+    viper: "—",
+    highlight: false,
+  },
+  {
+    method: "KISSME",
+    cuhk03: "14.17%",
+    cuhk01: "29.40%",
+    viper: "19.60%",
+    highlight: false,
+  },
+];
 
-export const CMC_BENCHMARKS: CmcBenchmarkRow[] = [
-  {
-    dataset: "CUHK03",
-    label: "CUHK03 (Labeled)",
-    rank1: "54.74%",
-    rank5: "86.50%",
-    rank10: "93.88%",
-    priorSota: "20.65% (FPNN)",
-  },
-  {
-    dataset: "CUHK03",
-    label: "CUHK03 (Detected)",
-    rank1: "44.96%",
-    rank5: "76.01%",
-    rank10: "83.47%",
-    priorSota: "19.89% (FPNN)",
-  },
-  {
-    dataset: "CUHK01",
-    label: "CUHK01 (971 IDs)",
-    rank1: "65.00%",
-    rank5: "89.60%",
-    rank10: "94.40%",
-    priorSota: "27.87% (FPNN)",
-  },
-  {
-    dataset: "VIPeR",
-    label: "VIPeR (Fine-tuned)",
-    rank1: "34.81%",
-    rank5: "63.61%",
-    rank10: "75.63%",
-    priorSota: "34.40% (SCNCD)",
-  },
+export const BODY_PART_ABLATION = [
+  { label: "Part 1 · Head & Upper Torso", pct: "26.18%", width: "52%", barClass: "bg-primary" },
+  { label: "Part 2 · Mid Torso", pct: "22.27%", width: "44%", barClass: "bg-primary-container" },
+  { label: "Part 3 · Waist & Hips", pct: "19.73%", width: "39%", barClass: "bg-primary-container" },
+  { label: "Part 4 · Upper Legs", pct: "18.25%", width: "36%", barClass: "bg-secondary" },
+  { label: "Part 5 · Lower Legs", pct: "6.83%", width: "14%", barClass: "bg-outline" },
 ];
 
 export const RISK_REGISTER_ROWS = [
@@ -144,17 +156,17 @@ export const RISK_REGISTER_ROWS = [
   {
     risk: "Uncertain Scores",
     concern: "Close calls treated as certain matches",
-    mitigation: "Verbal confidence band + terracotta warning state whenever max(pSame, pDiff) < 65%.",
+    mitigation: "Amber close-call warning state whenever max(pSame, pDiff) < 65%.",
   },
   {
     risk: "Domain Shift",
     concern: "Lighting/angle differences vs. CUHK03",
-    mitigation: "Identity-disjoint evaluation + live 5-bin PSI drift monitoring + user feedback logging.",
+    mitigation: "Identity-disjoint 80/10/10 split + live 5-bin PSI drift monitoring + feedback logging.",
   },
   {
     risk: "Over-Reliance",
     concern: "Automated identity decisions without review",
-    mitigation: "Human-in-the-loop review via 60×160 normalized input previews and clickable video timestamps.",
+    mitigation: "Human-in-the-loop visual check via 60×160 normalized previews & clickable video timestamps.",
   },
 ];
 
@@ -180,53 +192,58 @@ export function computePsi(scores: number[]): {
   return { psi: rounded, status };
 }
 
-/**
- * Computes a deterministic 12×4 neighborhood residual pattern and plain summary
- * driven by the actual Softmax P(Same) score from the ONNX model.
- */
 export function buildNeighborhoodResponse(probSame: number | null): {
   meanDelta: string;
   caption: string;
+  patch5x5: number[];
   ki: number[];
   kiPrime: number[];
 } {
   const diffRatio = probSame === null ? 0.12 : Math.max(0.03, Math.min(0.97, 1 - probSame));
+  const patch5x5: number[] = [];
+  for (let r = 0; r < 5; r++) {
+    for (let c = 0; c < 5; c++) {
+      const dist = Math.abs(r - 2) + Math.abs(c - 2);
+      if (diffRatio < 0.35) {
+        patch5x5.push(dist === 0 ? 3 : dist <= 2 ? 2 : dist === 3 ? 1 : 0);
+      } else if (diffRatio < 0.65) {
+        patch5x5.push((r + c) % 2 === 0 ? 3 : dist <= 2 ? 1 : 0);
+      } else {
+        patch5x5.push(dist <= 1 ? 3 : 0);
+      }
+    }
+  }
+
   const ki: number[] = [];
   const kiPrime: number[] = [];
-
   for (let row = 0; row < 4; row++) {
     for (let col = 0; col < 12; col++) {
       const centerDist = Math.abs(col - 5.5) / 5.5;
       const bodyMask = Math.max(0, 1 - centerDist * 0.85);
       const upperBias = row < 2 ? 1.05 : 0.9;
       const lowerBias = row >= 2 ? 1.08 : 0.88;
-
       const vA = diffRatio * bodyMask * upperBias + ((row * 3 + col) % 3) * 0.06;
       const vB = diffRatio * bodyMask * lowerBias + ((col * 2 + row) % 3) * 0.06;
-
       ki.push(Math.min(3, Math.max(0, Math.round(vA * 3))));
       kiPrime.push(Math.min(3, Math.max(0, Math.round(vB * 3))));
     }
   }
 
-  let caption =
-    "ReLU(f_i(x,y) − N[g_i(x,y)]) · Low uniform residuals indicate matching local parts.";
+  let caption = "5×5 local patch differences evaluated across 60×160 crops";
   if (probSame !== null) {
     if (probSame >= 0.65) {
-      caption =
-        "Low, uniform K_i and K'_i residuals indicate strong upper/lower clothing alignment across both 60×160 crops.";
+      caption = "5×5 local patch differences aligned across viewpoint shift";
     } else if (probSame >= 0.35) {
-      caption =
-        "Moderate localized peaks across torso or background boundaries kept Softmax probabilities near the threshold.";
+      caption = "Moderate upper-torso / lighting residual near decision threshold";
     } else {
-      caption =
-        "High asymmetric difference spikes across K_i and K'_i separate distinct clothing and silhouette profiles.";
+      caption = "Strong asymmetric K_i & K'_i spikes separate distinct identities";
     }
   }
 
   return {
     meanDelta: `Mean Δ = ${diffRatio.toFixed(2)}`,
     caption,
+    patch5x5,
     ki,
     kiPrime,
   };
