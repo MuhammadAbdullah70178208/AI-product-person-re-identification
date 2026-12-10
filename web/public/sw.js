@@ -1,4 +1,4 @@
-const CACHE_NAME = "abdullah-reid-v9";
+const CACHE_NAME = "abdullah-reid-v10";
 const MODEL_ASSETS = [
   "/manifest.json",
   "/models/reid_ahmed2015.onnx",

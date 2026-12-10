@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeftRight, Download, Loader2, ScanSearch } from "lucide-react";
+import { ArrowLeftRight, Download, Loader2 } from "lucide-react";
 import type { EvalDataset } from "@/data/reidArchitecture";
 
 interface TopUtilityBarProps {
@@ -30,9 +30,11 @@ export default function TopUtilityBar({
     <header className="sticky top-0 z-20 border-b border-outline-variant bg-surface-lowest">
       <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
         <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded bg-primary text-on-primary">
-            <ScanSearch className="h-5 w-5" aria-hidden="true" />
-          </div>
+          <img
+            src="/icons/icon-192.png"
+            alt="Abdullah Re-ID Workbench logo"
+            className="h-10 w-10 shrink-0 rounded border border-outline-variant bg-surface object-cover"
+          />
           <div className="flex flex-col">
             <div className="flex items-center gap-2">
               <h1 className="font-headline text-[20px] font-semibold leading-tight text-on-surface sm:text-[22px]">
