@@ -11,8 +11,6 @@ export interface PredictionRecord {
   isHelpful?: boolean;
 }
 
-// Lightweight in-memory store for serverless demo + browser localStorage sync.
-// When DATABASE_URL (Neon/PostgreSQL) is configured in Vercel, swap to SQL persistence.
 const globalStore = globalThis as unknown as {
   __reidPredictions?: PredictionRecord[];
 };
@@ -36,7 +34,7 @@ export async function GET() {
   return NextResponse.json({
     status: "ok",
     modelVersion: "abdullah-reid-int8-v1",
-    storage: process.env.DATABASE_URL ? "postgres_configured" : "session_memory",
+    storage: "in_memory",
     totalPredictions: total,
     samePersonRate: total > 0 ? Number((sameCount / total).toFixed(4)) : null,
     meanLatencyMs: avgLatencyMs,

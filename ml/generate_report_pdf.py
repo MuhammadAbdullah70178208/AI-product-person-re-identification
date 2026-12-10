@@ -48,7 +48,6 @@ def make_charts(report: dict, charts_dir: Path) -> dict[str, Path]:
     tr_acc = [r["train_accuracy"] * 100 for r in history]
     val_acc = [r["val_accuracy"] * 100 for r in history]
 
-    # 1. Training curves
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(9.2, 3.3), dpi=180)
     ax1.plot(epochs, tr_loss, marker="o", label="Train Loss", color="#0284c7", linewidth=2)
     ax1.plot(epochs, val_loss, marker="s", label="Validation Loss", color="#f59e0b", linewidth=2)
@@ -72,7 +71,6 @@ def make_charts(report: dict, charts_dir: Path) -> dict[str, Path]:
     fig.savefig(curves_path, bbox_inches="tight")
     plt.close(fig)
 
-    # 2. Confusion matrix on identity-disjoint test set
     tm = report["test_metrics"]
     cm = np.array([[tm["tn"], tm["fp"]], [tm["fn"], tm["tp"]]])
     fig, ax = plt.subplots(figsize=(4.4, 3.2), dpi=180)
@@ -240,7 +238,6 @@ def _render_pdf(report: dict, charts: dict[str, Path]):
 
     story = []
 
-    # Page 1: Title, Summary, File Map
     story.append(Paragraph("Abdullah Re-ID — Project Report &amp; Zero-Cost Deployment Guide", title_style))
     story.append(
         Paragraph(
@@ -316,7 +313,6 @@ def _render_pdf(report: dict, charts: dict[str, Path]):
 
     story.append(PageBreak())
 
-    # Page 2: Dataset Split & Verified Training Results
     story.append(Paragraph("3. Dataset Split & Verified Training Results", h1))
     story.append(
         Paragraph(
@@ -371,7 +367,6 @@ def _render_pdf(report: dict, charts: dict[str, Path]):
 
     story.append(PageBreak())
 
-    # Page 3: Vercel & Free Mobile Deployment Guide
     story.append(Paragraph("4. Why This Architecture Costs $0 Forever (Vercel + Mobile)", h1))
     story.append(
         Paragraph(
@@ -469,7 +464,6 @@ def _render_pdf(report: dict, charts: dict[str, Path]):
 
     story.append(PageBreak())
 
-    # Page 4: AI-101L Labs 11-16 Alignment Summary
     story.append(Paragraph("7. AI-101L Course Alignment (Labs 11 - 16 &amp; Capstone)", h1))
     story.append(
         Paragraph(

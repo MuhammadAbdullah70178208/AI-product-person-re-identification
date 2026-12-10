@@ -52,6 +52,12 @@ export const CROP_PRESETS: Record<CropPreset, CropBox> = {
   right: { x: 0.51, y: 0.04, w: 0.45, h: 0.92, label: "Right" },
 };
 
+export function formatSec(sec: number): string {
+  const mins = Math.floor(sec / 60);
+  const rem = (sec % 60).toFixed(1).padStart(4, "0");
+  return `${String(mins).padStart(2, "0")}:${rem}`;
+}
+
 export async function getReIDSession(): Promise<OrtNS.InferenceSession> {
   if (!sessionPromise) {
     sessionPromise = (async () => {
@@ -235,7 +241,6 @@ export async function scanVideoForPerson(opts: {
 
   const crops = buildVideoCandidateCrops(video.videoWidth, video.videoHeight, opts.smartMultiCrop);
 
-  // Snapshot canvas (compact thumbnail for results UI)
   const snapCanvas = document.createElement("canvas");
   snapCanvas.width = 240;
   snapCanvas.height = Math.max(120, Math.round((240 * video.videoHeight) / Math.max(1, video.videoWidth)));
@@ -275,7 +280,6 @@ function drawPedestrian(
   cx: number,
   shirt: string,
   pants: string,
-  w: number,
   h: number
 ) {
   const scale = h / 320;
@@ -302,7 +306,6 @@ function drawPedestrian(
   ctx.fillRect(-24, 162, 21, 122);
   ctx.fillRect(3, 162, 21, 122);
   ctx.restore();
-  void w;
 }
 
 export function createSyntheticTestPair(kind: "same" | "different"): {
@@ -316,7 +319,7 @@ export function createSyntheticTestPair(kind: "same" | "different"): {
     const ctx = c.getContext("2d")!;
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, c.width, c.height);
-    drawPedestrian(ctx, 60 + shiftX, shirt, pants, c.width, c.height);
+    drawPedestrian(ctx, 60 + shiftX, shirt, pants, c.height);
     return c.toDataURL("image/png");
   };
 
@@ -346,7 +349,7 @@ export async function createSyntheticDemoVideo(): Promise<{
   const tCtx = targetCanvas.getContext("2d")!;
   tCtx.fillStyle = "#cbd5e1";
   tCtx.fillRect(0, 0, 120, 320);
-  drawPedestrian(tCtx, 60, "#2563eb", "#1e293b", 120, 320);
+  drawPedestrian(tCtx, 60, "#2563eb", "#1e293b", 320);
   const targetImageUrl = targetCanvas.toDataURL("image/png");
 
   if (typeof MediaRecorder === "undefined") {
@@ -384,13 +387,11 @@ export async function createSyntheticDemoVideo(): Promise<{
     ctx.fillRect(0, 285, 480, 35);
 
     if (f < 30) {
-      // First 2 seconds: target person (blue shirt) walking left -> center
       const x = 90 + (f / 30) * 180;
-      drawPedestrian(ctx, x, "#2563eb", "#1e293b", 480, 320);
+      drawPedestrian(ctx, x, "#2563eb", "#1e293b", 320);
     } else {
-      // Next 2 seconds: different person (red shirt + orange pants) walking center -> right
       const x = 180 + ((f - 30) / 30) * 200;
-      drawPedestrian(ctx, x, "#dc2626", "#d97706", 480, 320);
+      drawPedestrian(ctx, x, "#dc2626", "#d97706", 320);
     }
     await new Promise((r) => setTimeout(r, 45));
   }

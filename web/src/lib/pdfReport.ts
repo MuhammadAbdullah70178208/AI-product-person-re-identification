@@ -1,4 +1,5 @@
-import type { ReIDPrediction, VideoScanMatch } from "./reidInference";
+import type jsPDF from "jspdf";
+import { formatSec, type ReIDPrediction, type VideoScanMatch } from "./reidInference";
 
 async function urlToJpegDataUrl(srcUrl: string | null, maxW = 320, maxH = 320): Promise<{
   dataUrl: string;
@@ -31,10 +32,31 @@ async function urlToJpegDataUrl(srcUrl: string | null, maxW = 320, maxH = 320): 
   }
 }
 
-function formatSec(sec: number): string {
-  const mins = Math.floor(sec / 60);
-  const rem = (sec % 60).toFixed(1).padStart(4, "0");
-  return `${String(mins).padStart(2, "0")}:${rem}`;
+function drawReportHeader(doc: jsPDF, pageW: number, title: string, now: Date) {
+  doc.setFillColor(15, 23, 42);
+  doc.rect(0, 0, pageW, 28, "F");
+  doc.setTextColor(255, 255, 255);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(16);
+  doc.text(title, 14, 13);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(9.5);
+  doc.setTextColor(148, 163, 184);
+  doc.text(
+    `Generated: ${now.toLocaleString()}  |  Model: Abdullah Re-ID (CVPR 2015 · 2.35 MB INT8 ONNX)`,
+    14,
+    21
+  );
+}
+
+function drawReportFooter(doc: jsPDF, pageW: number, text: string, y: number, drawDivider = false) {
+  if (drawDivider) {
+    doc.setDrawColor(226, 232, 240);
+    doc.line(14, y - 7, pageW - 14, y - 7);
+  }
+  doc.setFontSize(8.2);
+  doc.setTextColor(100, 116, 139);
+  doc.text(text, 14, y);
 }
 
 export interface PhotoReportInput {
@@ -55,23 +77,8 @@ export async function downloadPhotoComparisonPdf(input: PhotoReportInput): Promi
   const pageW = doc.internal.pageSize.getWidth();
   const now = new Date();
 
-  // Header banner
-  doc.setFillColor(15, 23, 42);
-  doc.rect(0, 0, pageW, 28, "F");
-  doc.setTextColor(255, 255, 255);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(16);
-  doc.text("Abdullah Re-ID — Photo / Frame Report", 14, 13);
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(9.5);
-  doc.setTextColor(148, 163, 184);
-  doc.text(
-    `Generated: ${now.toLocaleString()}  |  Model: Abdullah Re-ID (CVPR 2015 · 2.35 MB INT8 ONNX)`,
-    14,
-    21
-  );
+  drawReportHeader(doc, pageW, "Abdullah Re-ID — Photo / Frame Report", now);
 
-  // Verdict card
   const conf = Math.max(input.result.probSame, input.result.probDifferent);
   const isClose = conf < 0.65;
   const verdictBg: [number, number, number] = isClose
@@ -113,7 +120,6 @@ export async function downloadPhotoComparisonPdf(input: PhotoReportInput): Promi
     60
   );
 
-  // Side-by-side images
   const [imgA, cropA, imgB, cropB] = await Promise.all([
     urlToJpegDataUrl(input.slotAImageUrl ?? input.slotACropUrl, 360, 360),
     urlToJpegDataUrl(input.slotACropUrl, 120, 320),
@@ -157,7 +163,6 @@ export async function downloadPhotoComparisonPdf(input: PhotoReportInput): Promi
   drawMediaBox(14, 73, input.slotALabel, input.slotACropPreset, imgA, cropA);
   drawMediaBox(110, 73, input.slotBLabel, input.slotBCropPreset, imgB, cropB);
 
-  // Explanation & Metadata
   let summaryY = 174;
   doc.setDrawColor(226, 232, 240);
   doc.setFillColor(248, 250, 252);
@@ -217,15 +222,12 @@ export async function downloadPhotoComparisonPdf(input: PhotoReportInput): Promi
     );
   }
 
-  // Disclaimer footer
-  doc.setDrawColor(226, 232, 240);
-  doc.line(14, 272, pageW - 14, 272);
-  doc.setFontSize(8.2);
-  doc.setTextColor(100, 116, 139);
-  doc.text(
+  drawReportFooter(
+    doc,
+    pageW,
     "Educational research model trained on CUHK03 (80.28% test accuracy). Executed 100% on-device via WebAssembly; media never left your browser.",
-    14,
-    279
+    279,
+    true
   );
 
   doc.save(`abdullah-reid-photo-report-${now.toISOString().slice(0, 19).replace(/[:T]/g, "-")}.pdf`);
@@ -247,23 +249,8 @@ export async function downloadVideoScanPdf(input: VideoReportInput): Promise<voi
   const pageW = doc.internal.pageSize.getWidth();
   const now = new Date();
 
-  // Header
-  doc.setFillColor(15, 23, 42);
-  doc.rect(0, 0, pageW, 28, "F");
-  doc.setTextColor(255, 255, 255);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(16);
-  doc.text("Abdullah Re-ID — Video Search Report", 14, 13);
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(9.5);
-  doc.setTextColor(148, 163, 184);
-  doc.text(
-    `Generated: ${now.toLocaleString()}  |  Model: Abdullah Re-ID (CVPR 2015 · 2.35 MB INT8 ONNX)`,
-    14,
-    21
-  );
+  drawReportHeader(doc, pageW, "Abdullah Re-ID — Video Search Report", now);
 
-  // Summary + Target Person
   const matchingFrames = input.timeline.filter((m) => m.probSame >= 0.5);
   const sorted = [...input.timeline].sort((a, b) => b.probSame - a.probSame);
   const best = sorted[0];
@@ -311,7 +298,6 @@ export async function downloadVideoScanPdf(input: VideoReportInput): Promise<voi
     );
   }
 
-  // Top Matching Frames Grid (up to 6)
   doc.setTextColor(15, 23, 42);
   doc.setFont("helvetica", "bold");
   doc.setFontSize(11.5);
@@ -343,7 +329,6 @@ export async function downloadVideoScanPdf(input: VideoReportInput): Promise<voi
     doc.text(`Region: ${m.cropLabel}`, x + 3, y + 40);
   });
 
-  // Video Scan Analysis Summary
   let y = topSix.length > 3 ? 195 : 147;
   doc.setTextColor(15, 23, 42);
   doc.setFont("helvetica", "bold");
@@ -370,7 +355,6 @@ export async function downloadVideoScanPdf(input: VideoReportInput): Promise<voi
     y = 18;
   }
 
-  // Sampled Timeline Table
   doc.setTextColor(15, 23, 42);
   doc.setFont("helvetica", "bold");
   doc.setFontSize(11);
@@ -414,11 +398,10 @@ export async function downloadVideoScanPdf(input: VideoReportInput): Promise<voi
     y += 6.2;
   }
 
-  doc.setFontSize(8);
-  doc.setTextColor(100, 116, 139);
-  doc.text(
+  drawReportFooter(
+    doc,
+    pageW,
     "Educational research model trained on CUHK03 (80.28% test accuracy). Processed 100% on-device; video never left your browser.",
-    14,
     286
   );
 

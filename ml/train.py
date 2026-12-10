@@ -138,6 +138,15 @@ def evaluate(
     }
 
 
+def _cap_balanced_pairs(df: pd.DataFrame, max_pairs: int, seed: int) -> pd.DataFrame:
+    if max_pairs <= 0 or len(df) <= max_pairs:
+        return df
+    half = max_pairs // 2
+    pos = df[df["label"] == 1].sample(n=half, random_state=seed)
+    neg = df[df["label"] == 0].sample(n=max_pairs - half, random_state=seed)
+    return pd.concat([pos, neg], ignore_index=True).sample(frac=1.0, random_state=seed).reset_index(drop=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Train Ahmed et al. (CVPR 2015) Re-ID model")
     parser.add_argument("--pairs-csv", type=Path, default=Path("archive/pairs.csv"))
@@ -161,16 +170,8 @@ def main():
 
     t0 = time.time()
     splits = build_identity_splits(args.pairs_csv, seed=args.seed)
-    if args.max_train_pairs > 0 and len(splits["train"]) > args.max_train_pairs:
-        half = args.max_train_pairs // 2
-        pos = splits["train"][splits["train"]["label"] == 1].sample(n=half, random_state=args.seed)
-        neg = splits["train"][splits["train"]["label"] == 0].sample(n=args.max_train_pairs - half, random_state=args.seed)
-        splits["train"] = pd.concat([pos, neg], ignore_index=True).sample(frac=1.0, random_state=args.seed).reset_index(drop=True)
-    if args.max_val_pairs > 0 and len(splits["val"]) > args.max_val_pairs:
-        half_v = args.max_val_pairs // 2
-        pos_v = splits["val"][splits["val"]["label"] == 1].sample(n=half_v, random_state=args.seed)
-        neg_v = splits["val"][splits["val"]["label"] == 0].sample(n=args.max_val_pairs - half_v, random_state=args.seed)
-        splits["val"] = pd.concat([pos_v, neg_v], ignore_index=True).sample(frac=1.0, random_state=args.seed).reset_index(drop=True)
+    splits["train"] = _cap_balanced_pairs(splits["train"], args.max_train_pairs, args.seed)
+    splits["val"] = _cap_balanced_pairs(splits["val"], args.max_val_pairs, args.seed)
 
     split_summary = {}
     all_filenames: list[str] = []
@@ -184,7 +185,7 @@ def main():
         }
 
     args.artifacts_dir.mkdir(parents=True, exist_ok=True)
-    image_cache = preload_image_cache(all_filenames, args.images_dir, cache_file=None)
+    image_cache = preload_image_cache(all_filenames, args.images_dir)
 
     train_loader = DataLoader(CUHK03PairsDataset(splits["train"], image_cache, augment=True, seed=args.seed), batch_size=args.batch_size, shuffle=True)
     val_loader = DataLoader(CUHK03PairsDataset(splits["val"], image_cache, augment=False, seed=args.seed), batch_size=args.batch_size, shuffle=False)
@@ -266,8 +267,6 @@ def main():
                 best_val_acc = val_metrics["accuracy"]
                 torch.save({"model_state_dict": model.state_dict()}, best_ckpt)
 
-        for param in model.parameters():
-            param.requires_grad = True
         model.load_state_dict(torch.load(best_ckpt, map_location=device, weights_only=True)["model_state_dict"])
 
     test_metrics = evaluate(model, test_loader, criterion, device)

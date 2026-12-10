@@ -2,13 +2,13 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Abdullah Re-ID · Person Re-Identification",
+  title: "Abdullah Re-ID Workbench · CVPR 2015",
   description:
-    "Abdullah Re-ID: On-device Person Re-Identification for photos and videos powered by ONNX Runtime Web. Runs offline on mobile and desktop at $0 server cost.",
+    "On-device Person Re-Identification workbench for photos and videos powered by INT8 ONNX Runtime Web.",
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
-    statusBarStyle: "black-translucent",
+    statusBarStyle: "default",
     title: "Abdullah Re-ID",
   },
   icons: {
@@ -18,7 +18,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#0f172a",
+  themeColor: "#006763",
   width: "device-width",
   initialScale: 1,
 };
@@ -30,7 +30,17 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body className="min-h-screen antialiased selection:bg-sky-500/30">{children}</body>
+      <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link
+          href="https://fonts.googleapis.com/css2?family=Recursive:wght@400;500;600&family=Spline+Sans+Mono:wght@500;600&family=Zilla+Slab:wght@600&display=swap"
+          rel="stylesheet"
+        />
+      </head>
+      <body className="min-h-screen antialiased selection:bg-primary/15 selection:text-primary">
+        {children}
+      </body>
     </html>
   );
 }

@@ -2,8 +2,9 @@
 .env
 .env.*
 
-# Never commit the 2.9 GB dataset or intermediate caches to Git/Vercel
+# Never commit the 2.9 GB dataset, local test samples, or intermediate caches to Git/Vercel
 archive/
+test_samples/
 ml/artifacts/cache_*.npz
 ml/artifacts/*.pt
 __pycache__/

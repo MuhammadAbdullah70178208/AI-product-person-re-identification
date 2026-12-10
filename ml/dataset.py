@@ -7,10 +7,8 @@ the same person never appears in both training and test/validation sets.
 
 from __future__ import annotations
 
-import os
 import random
 from pathlib import Path
-from typing import Literal
 
 import numpy as np
 import pandas as pd
@@ -85,7 +83,6 @@ def build_identity_splits(
     df["id1"] = df["image1"].map(extract_person_id)
     df["id2"] = df["image2"].map(extract_person_id)
 
-    # Map each person ID to its known images in pairs.csv
     all_images_by_id: dict[str, set[str]] = {}
     for col_im, col_id in [("image1", "id1"), ("image2", "id2")]:
         for im, pid in zip(df[col_im], df[col_id]):
@@ -124,26 +121,14 @@ def load_image_uint8(path: Path) -> np.ndarray:
 def preload_image_cache(
     filenames: list[str],
     images_dir: Path,
-    cache_file: Path | None = None,
 ) -> dict[str, np.ndarray]:
     """
-    Preload and resize all unique images used by splits into RAM (and optionally disk .npz)
-    so training does zero repetitive PNG decoding. 14k x 160x60x3 uint8 is ~388 MB in RAM.
+    Preload and resize all unique images into RAM so training avoids repeated PNG decoding.
     """
-    if cache_file is not None and cache_file.exists():
-        data = np.load(cache_file, allow_pickle=False)
-        names = data["names"]
-        arr = data["images"]
-        return {str(n): arr[i] for i, n in enumerate(names)}
-
     unique_names = sorted(set(filenames))
     arr = np.empty((len(unique_names), IMG_HEIGHT, IMG_WIDTH, 3), dtype=np.uint8)
     for i, name in enumerate(unique_names):
         arr[i] = load_image_uint8(images_dir / name)
-
-    if cache_file is not None:
-        cache_file.parent.mkdir(parents=True, exist_ok=True)
-        np.savez(cache_file, names=np.array(unique_names), images=arr)
 
     return {name: arr[i] for i, name in enumerate(unique_names)}
 
@@ -198,9 +183,8 @@ class CUHK03PairsDataset(Dataset):
     def _to_tensor(self, img_hwc: np.ndarray) -> torch.Tensor:
         if self.augment:
             img_hwc = augment_translation_and_flip(img_hwc, self.rng)
-        # Normalize to [-1.0, 1.0] -> trivial to mirror in JS canvas preprocessing
+        # Normalize to [-1.0, 1.0] to mirror browser canvas preprocessing
         arr = img_hwc.astype(np.float32) / 127.5 - 1.0
-        # HWC -> CHW
         return torch.from_numpy(np.transpose(arr, (2, 0, 1)))
 
     def __getitem__(self, idx: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
