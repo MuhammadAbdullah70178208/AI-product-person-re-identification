@@ -31,7 +31,7 @@ export default function TopUtilityBar({
       <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
         <div className="flex items-center gap-3">
           <img
-            src="/icons/icon-192.png"
+            src="/icons/brand-logo.png"
             alt="Abdullah Re-ID Workbench logo"
             className="h-10 w-10 shrink-0 rounded border border-outline-variant bg-surface object-cover"
           />
