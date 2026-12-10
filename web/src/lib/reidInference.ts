@@ -308,30 +308,61 @@ function drawPedestrian(
   ctx.restore();
 }
 
+function renderPedestrianCard(shirt: string, pants: string, bg: string, shiftX: number): string {
+  const c = document.createElement("canvas");
+  c.width = 120;
+  c.height = 320;
+  const ctx = c.getContext("2d")!;
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, c.width, c.height);
+  drawPedestrian(ctx, 60 + shiftX, shirt, pants, c.height);
+  return c.toDataURL("image/png");
+}
+
 export function createSyntheticTestPair(kind: "same" | "different"): {
   viewA: string;
   viewB: string;
 } {
-  const makeCard = (shirt: string, pants: string, bg: string, shiftX: number) => {
-    const c = document.createElement("canvas");
-    c.width = 120;
-    c.height = 320;
-    const ctx = c.getContext("2d")!;
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, c.width, c.height);
-    drawPedestrian(ctx, 60 + shiftX, shirt, pants, c.height);
-    return c.toDataURL("image/png");
-  };
-
   if (kind === "same") {
     return {
-      viewA: makeCard("#2563eb", "#1e293b", "#cbd5e1", -4),
-      viewB: makeCard("#2563eb", "#1e293b", "#94a3b8", 5),
+      viewA: renderPedestrianCard("#2563eb", "#1e293b", "#cbd5e1", -4),
+      viewB: renderPedestrianCard("#2563eb", "#1e293b", "#94a3b8", 5),
     };
   }
   return {
-    viewA: makeCard("#dc2626", "#1e293b", "#cbd5e1", -3),
-    viewB: makeCard("#16a34a", "#d97706", "#94a3b8", 4),
+    viewA: renderPedestrianCard("#dc2626", "#1e293b", "#cbd5e1", -3),
+    viewB: renderPedestrianCard("#16a34a", "#d97706", "#94a3b8", 4),
+  };
+}
+
+export function createSyntheticGalleryProbes(): {
+  queryUrl: string;
+  candidates: Array<{ id: string; label: string; imageUrl: string }>;
+} {
+  return {
+    queryUrl: renderPedestrianCard("#2563eb", "#1e293b", "#cbd5e1", -4),
+    candidates: [
+      {
+        id: "cand_0412",
+        label: "ID #0412",
+        imageUrl: renderPedestrianCard("#2563eb", "#1e293b", "#94a3b8", 5),
+      },
+      {
+        id: "cand_0189",
+        label: "ID #0189",
+        imageUrl: renderPedestrianCard("#2563eb", "#a16207", "#cbd5e1", 3),
+      },
+      {
+        id: "cand_0724",
+        label: "ID #0724",
+        imageUrl: renderPedestrianCard("#0f766e", "#38bdf8", "#e2e8f0", -2),
+      },
+      {
+        id: "cand_0951",
+        label: "ID #0951",
+        imageUrl: renderPedestrianCard("#9f1239", "#334155", "#94a3b8", 4),
+      },
+    ],
   };
 }
 

@@ -12,8 +12,12 @@ export const metadata: Metadata = {
     title: "Abdullah Re-ID",
   },
   icons: {
-    icon: "/icons/icon-192.png",
-    apple: "/icons/icon-192.png",
+    icon: [
+      { url: "/icons/icon-192.png?v=12", sizes: "192x192", type: "image/png" },
+      { url: "/favicon.ico?v=12", sizes: "48x48" },
+    ],
+    shortcut: "/favicon.ico?v=12",
+    apple: "/icons/icon-192.png?v=12",
   },
 };
 

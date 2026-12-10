@@ -13,6 +13,7 @@ import {
   CROP_PRESETS,
   type CropPreset,
   createSyntheticDemoVideo,
+  createSyntheticGalleryProbes,
   createSyntheticTestPair,
   extractPreprocessedTensor,
   getReIDSession,
@@ -25,6 +26,7 @@ import {
 import ImagePairUploader from "./ImagePairUploader";
 import LayerFeatureVisualizer from "./LayerFeatureVisualizer";
 import LiveCameraModal from "./LiveCameraModal";
+import RankedGalleryPanel, { type GalleryCandidateItem } from "./RankedGalleryPanel";
 import SimilarityScoreCard from "./SimilarityScoreCard";
 import TopUtilityBar from "./TopUtilityBar";
 import VideoSearchPanel from "./VideoSearchPanel";
@@ -89,6 +91,10 @@ export default function ReIDStudio() {
   const liveVideoRef = useRef<HTMLVideoElement | null>(null);
   const liveStreamRef = useRef<MediaStream | null>(null);
 
+  const [gallery, setGallery] = useState<GalleryCandidateItem[]>([]);
+  const [selectedGalleryId, setSelectedGalleryId] = useState<string | null>(null);
+  const [rankingBusy, setRankingBusy] = useState(false);
+
   const stopMediaStream = () => {
     if (liveStreamRef.current) {
       liveStreamRef.current.getTracks().forEach((t) => t.stop());
@@ -106,14 +112,59 @@ export default function ReIDStudio() {
         : "Target Person",
   });
 
+  const scoreGallery = async (
+    queryTensor: Float32Array,
+    items: GalleryCandidateItem[],
+    selectBest = false
+  ) => {
+    if (items.length === 0) return;
+    setRankingBusy(true);
+    try {
+      const scored = await Promise.all(
+        items.map(async (item) => ({
+          ...item,
+          prediction: await runPairInference(queryTensor, item.tensorData),
+        }))
+      );
+      scored.sort((a, b) => (b.prediction?.probSame ?? 0) - (a.prediction?.probSame ?? 0));
+      setGallery(scored);
+      const active =
+        selectBest || !selectedGalleryId
+          ? scored[0]
+          : scored.find((s) => s.id === selectedGalleryId) ?? scored[0];
+      if (active?.prediction) {
+        setSelectedGalleryId(active.id);
+        setSlotB({
+          kind: "image",
+          mediaUrl: active.imageUrl,
+          snapshotUrl: active.imageUrl,
+          crop: "full",
+          preview60x160: active.preview60x160,
+          tensorData: active.tensorData,
+          capturedTimeSec: null,
+          label: `Candidate · ${active.label}`,
+        });
+        setResult(active.prediction);
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Gallery ranking failed");
+    } finally {
+      setRankingBusy(false);
+    }
+  };
+
   const initModel = () => {
     setModelState("loading");
     setErrorMsg(null);
-    getReIDSession()
-      .then(() => setModelState("ready"))
+    return getReIDSession()
+      .then(() => {
+        setModelState("ready");
+        return true;
+      })
       .catch((err) => {
         setModelState("error");
         setErrorMsg(err instanceof Error ? err.message : "Failed to load ONNX model");
+        return false;
       });
   };
 
@@ -140,12 +191,60 @@ export default function ReIDStudio() {
     };
     window.addEventListener("beforeinstallprompt", onBeforeInstall);
     window.addEventListener("appinstalled", onAppInstalled);
-    initModel();
+
+    let cancelled = false;
+    (async () => {
+      const probes = createSyntheticGalleryProbes();
+      const [queryPre, ...candPres] = await Promise.all([
+        preprocessImageSource(probes.queryUrl, CROP_PRESETS.full),
+        ...probes.candidates.map((c) => preprocessImageSource(c.imageUrl, CROP_PRESETS.full)),
+      ]);
+      if (cancelled) return;
+
+      const builtGallery: GalleryCandidateItem[] = probes.candidates.map((c, idx) => ({
+        id: c.id,
+        label: c.label,
+        imageUrl: c.imageUrl,
+        preview60x160: candPres[idx].previewDataUrl,
+        tensorData: candPres[idx].tensorData,
+        prediction: null,
+      }));
+      setGallery(builtGallery);
+      setSelectedGalleryId(builtGallery[0].id);
+      setSlotA({
+        kind: "image",
+        mediaUrl: probes.queryUrl,
+        snapshotUrl: probes.queryUrl,
+        crop: "full",
+        preview60x160: queryPre.previewDataUrl,
+        tensorData: queryPre.tensorData,
+        capturedTimeSec: null,
+        label: "Query · Cam A",
+      });
+      setSlotB({
+        kind: "image",
+        mediaUrl: builtGallery[0].imageUrl,
+        snapshotUrl: builtGallery[0].imageUrl,
+        crop: "full",
+        preview60x160: builtGallery[0].preview60x160,
+        tensorData: builtGallery[0].tensorData,
+        capturedTimeSec: null,
+        label: `Candidate · ${builtGallery[0].label}`,
+      });
+
+      const ok = await initModel();
+      if (ok && !cancelled) {
+        await scoreGallery(queryPre.tensorData, builtGallery, true);
+      }
+    })();
+
     return () => {
+      cancelled = true;
       window.removeEventListener("beforeinstallprompt", onBeforeInstall);
       window.removeEventListener("appinstalled", onAppInstalled);
       stopMediaStream();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const stopLiveCamera = () => {
@@ -412,6 +511,65 @@ export default function ReIDStudio() {
       setErrorMsg(err instanceof Error ? err.message : "Inference failed");
     } finally {
       setRunning(false);
+    }
+  };
+
+  const handleSelectGalleryCandidate = async (item: GalleryCandidateItem) => {
+    setSelectedGalleryId(item.id);
+    setErrorMsg(null);
+    setSlotB({
+      kind: "image",
+      mediaUrl: item.imageUrl,
+      snapshotUrl: item.imageUrl,
+      crop: "full",
+      preview60x160: item.preview60x160,
+      tensorData: item.tensorData,
+      capturedTimeSec: null,
+      label: `Candidate · ${item.label}`,
+    });
+    if (slotA.tensorData && modelState === "ready") {
+      setRunning(true);
+      try {
+        const pred = await runPairInference(
+          swapped ? item.tensorData : slotA.tensorData,
+          swapped ? slotA.tensorData : item.tensorData
+        );
+        setResult(pred);
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : "Inference failed");
+      } finally {
+        setRunning(false);
+      }
+    } else if (item.prediction) {
+      setResult(item.prediction);
+    }
+  };
+
+  const handleAddGalleryPhotos = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setErrorMsg(null);
+    try {
+      const newItems: GalleryCandidateItem[] = await Promise.all(
+        Array.from(files).map(async (f, i) => {
+          const url = URL.createObjectURL(f);
+          const pre = await preprocessImageSource(url, CROP_PRESETS.full);
+          return {
+            id: `cand_up_${Date.now()}_${i}`,
+            label: f.name.replace(/\.[^.]+$/, "").slice(0, 18),
+            imageUrl: url,
+            preview60x160: pre.previewDataUrl,
+            tensorData: pre.tensorData,
+            prediction: null,
+          };
+        })
+      );
+      const next = [...gallery, ...newItems];
+      setGallery(next);
+      if (slotA.tensorData && modelState === "ready") {
+        await scoreGallery(slotA.tensorData, next, false);
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Could not add gallery photo");
     }
   };
 
@@ -758,8 +916,20 @@ export default function ReIDStudio() {
               )}
             </section>
 
-            {/* Right 7 cols: Layer Activations, CMC Benchmarks, Tensor Pipeline & Monitor */}
-            <div className="lg:col-span-7">
+            {/* Right 7 cols: Ranked Gallery Candidates & Architecture / Benchmark Inspector */}
+            <div className="flex flex-col gap-6 lg:col-span-7">
+              <RankedGalleryPanel
+                dataset={dataset}
+                candidates={gallery}
+                selectedId={selectedGalleryId}
+                rankingBusy={rankingBusy}
+                canRank={Boolean(slotA.tensorData && modelState === "ready")}
+                onSelectCandidate={handleSelectGalleryCandidate}
+                onRankAll={() => {
+                  if (slotA.tensorData) void scoreGallery(slotA.tensorData, gallery, false);
+                }}
+                onAddPhotos={handleAddGalleryPhotos}
+              />
               <LayerFeatureVisualizer
                 dataset={dataset}
                 probSame={result ? result.probSame : null}
