@@ -327,6 +327,7 @@ async function detectFacesSCRFD(
   const sy = Math.max(0, Math.floor(crop.y * srcH));
   const sw = Math.max(1, Math.floor(crop.w * srcW));
   const sh = Math.max(1, Math.floor(crop.h * srcH));
+  if (sw <= 64 && sh <= 168) return [];
 
   const sc = FACE_DET_SIZE / Math.max(sw, sh);
   const nw = Math.max(1, Math.round(sw * sc));
@@ -364,7 +365,7 @@ async function detectFacesSCRFD(
     const gw = FACE_DET_SIZE / h.stride;
     for (let mi = 0; mi < scores.length; mi++) {
       const score = scores[mi];
-      if (score < 0.45) continue;
+      if (score < 0.5) continue;
       const cell = Math.floor(mi / 2);
       const cx = (cell % gw) * h.stride;
       const cy = Math.floor(cell / gw) * h.stride;
@@ -372,7 +373,7 @@ async function detectFacesSCRFD(
       const y1 = (cy - boxes[mi * 4 + 1] * h.stride) / sc;
       const x2 = (cx + boxes[mi * 4 + 2] * h.stride) / sc;
       const y2 = (cy + boxes[mi * 4 + 3] * h.stride) / sc;
-      if (Math.min(x2 - x1, y2 - y1) < 18) continue;
+      if (Math.min(x2 - x1, y2 - y1) < 10) continue;
 
       const srcKps = new Array<number>(10);
       for (let k = 0; k < 5; k++) {
