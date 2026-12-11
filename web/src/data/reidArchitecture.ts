@@ -34,13 +34,13 @@ export interface DatasetSummary {
 
 export const DATASET_SUMMARIES: Record<EvalDataset, DatasetSummary> = {
   CUHK03: {
-    name: "CUHK03 (Labeled)",
-    ids: "1,360 IDs",
-    rank1: "54.74%",
-    delta: "+34.09% vs FPNN",
+    name: "CUHK03 (Labeled + Detected)",
+    ids: "1,467 IDs",
+    rank1: "92.87% Pair",
+    delta: "+12.59% vs Base",
     tensor: "60×160×3",
-    protocol: "HNM + 2.35 MB",
-    protocolSub: "80.28% ONNX Test",
+    protocol: "PK-Triplet + 4.59 MB",
+    protocolSub: "92.87% ONNX Test",
   },
   CUHK01: {
     name: "CUHK01 (100 Test IDs)",

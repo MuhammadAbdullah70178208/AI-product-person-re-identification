@@ -43,7 +43,7 @@ function drawReportHeader(doc: jsPDF, pageW: number, title: string, now: Date) {
   doc.setFontSize(9.5);
   doc.setTextColor(148, 163, 184);
   doc.text(
-    `Generated: ${now.toLocaleString()}  |  Model: Abdullah Re-ID (CVPR 2015 · 2.35 MB INT8 ONNX)`,
+    `Generated: ${now.toLocaleString()}  |  Model: Abdullah Re-ID (MobileNetV3-Part5 · 4.59 MB ONNX)`,
     14,
     21
   );
@@ -191,7 +191,7 @@ export async function downloadPhotoComparisonPdf(input: PhotoReportInput): Promi
     },
     {
       heading: "3. Benchmark Context & Practical Guidance",
-      body: `Evaluated on 8,440 unseen CUHK03 test pairs, this 2.35 MB INT8 ONNX model achieves 80.28% accuracy (0.811 F1). Note that person re-identification compares holistic outfit appearance and body proportions rather than facial biometrics; if background clutter is visible in either 60x160 crop above, retry using a tighter Center, Left, or Right crop preset.`,
+      body: `Evaluated on 8,440 unseen CUHK03 test pairs, this 4.59 MB ONNX model (MobileNetV3 + 5-strip horizontal part embeddings + cosine metric head) achieves 92.87% accuracy (92.72% F1, 94.73% precision). Note that person re-identification compares holistic outfit appearance and body proportions rather than facial biometrics; if background clutter is visible in either 60x160 crop above, retry using a tighter Center, Left, or Right crop preset.`,
     },
   ];
 
@@ -225,7 +225,7 @@ export async function downloadPhotoComparisonPdf(input: PhotoReportInput): Promi
   drawReportFooter(
     doc,
     pageW,
-    "Educational research model trained on CUHK03 (80.28% test accuracy). Executed 100% on-device via WebAssembly; media never left your browser.",
+    "Educational research model trained on CUHK03 (92.87% test accuracy). Executed 100% on-device via WebAssembly; media never left your browser.",
     279,
     true
   );
@@ -401,7 +401,7 @@ export async function downloadVideoScanPdf(input: VideoReportInput): Promise<voi
   drawReportFooter(
     doc,
     pageW,
-    "Educational research model trained on CUHK03 (80.28% test accuracy). Processed 100% on-device; video never left your browser.",
+    "Educational research model trained on CUHK03 (92.87% test accuracy). Processed 100% on-device; video never left your browser.",
     286
   );
 

@@ -251,8 +251,8 @@ def _render_pdf(report: dict, charts: dict[str, Path]):
         ["Project Component", "Verified Specification"],
         ["Research Paper", "Ahmed, Jones & Marks (CVPR 2015) - Cross-Input Neighborhood Differences"],
         ["Dataset Used", "CUHK03 (archive/pairs.csv: 85,820 pairs; 14,096 labeled PNG images)"],
-        ["Neural Network Size", f"{report['parameters']:,} learnable parameters (exact match to paper Fig. 2)"],
-        ["Exported ONNX File", f"web/public/models/reid_ahmed2015.onnx ({onnx_info['size_mb']:.2f} MB INT8 quantized)"],
+        ["Neural Network Size", f"{report['parameters']:,} learnable parameters ({report.get('architecture', 'MobileNetV3ReIDNet')})"],
+        ["Exported ONNX File", f"web/public/models/reid_ahmed2015.onnx ({onnx_info['size_mb']:.2f} MB {'INT8 quantized' if onnx_info.get('quantized_int8') else 'FP32'})"],
         ["Live Web & PWA App", "https://abdullah-mu-nine.vercel.app"],
         ["GitHub Repository", "https://github.com/MuhammadAbdullah70178208/AI-product-person-re-identification"],
         ["Identity-Disjoint Test Accuracy", f"{tm['accuracy']*100:.2f}% (F1: {onnx_info.get('int8_test_f1', tm['f1'])*100:.2f}%, N={tm['samples']:,} unseen pairs)"],
@@ -284,10 +284,10 @@ def _render_pdf(report: dict, charts: dict[str, Path]):
 
     file_table = [
         ["File / Folder", "Purpose"],
-        ["ml/model.py", "Exact 2,308,147-parameter PyTorch model (Tied Conv + Cross-Diff + Patch Summary + FC)"],
+        ["ml/model.py", "MobileNetV3ReIDNet (1,188,002 inference params) & AhmedReIDNet CVPR 2015 baseline (2,308,147 params)"],
         ["ml/dataset.py", "Identity-disjoint train/val/test split + 60x160 resizing + shift/flip augmentation"],
-        ["ml/train.py", "Training loop, Hard Negative Mining, test evaluation, and INT8 ONNX export"],
-        ["web/src/lib/reidInference.ts", "Image + Video frame/multi-crop preprocessing and INT8 ONNX Runtime Web engine"],
+        ["ml/train_accurate_reid.py", "PK-batch Triplet + Cosine ID + Pairwise BCE training & FP32 ONNX export (ml/train.py baseline)"],
+        ["web/src/lib/reidInference.ts", "Image + Video frame/multi-crop preprocessing and ONNX Runtime Web engine"],
         ["web/src/components/ReIDStudio.tsx", "Photo Compare, Video Frame Grabber, and Video Person Timeline Scanner UI"],
         ["web/public/manifest.json & sw.js", "Turns the website into an offline-capable installable mobile app (PWA)"],
     ]
@@ -335,9 +335,9 @@ def _render_pdf(report: dict, charts: dict[str, Path]):
 
     story.append(
         Paragraph(
-            f"<b>Local CPU Run Summary:</b> Trained on <b>{report['device'].upper()}</b> in "
-            f"<b>{report['total_seconds']/60:.1f} minutes</b> with Section 6.1 translation/flip augmentation and "
-            f"Section 6.2 Hard Negative Mining. On all <b>{tm['samples']:,}</b> unseen test pairs, the model achieved "
+            f"<b>Run Summary:</b> Trained on <b>{report['device'].upper()}</b> in "
+            f"<b>{report['total_seconds']/60:.1f} minutes</b> with scale/color/flip/random-erasing augmentation and "
+            f"PK-batch metric + pairwise calibration. On all <b>{tm['samples']:,}</b> unseen test pairs, the model achieved "
             f"<b>{tm['accuracy']*100:.2f}% accuracy</b>, <b>{tm['precision']*100:.2f}% precision</b>, "
             f"<b>{tm['recall']*100:.2f}% recall</b>, and <b>{tm['f1']*100:.2f}% F1-score</b>. PyTorch vs. ONNX Runtime "
             f"numerical difference was <b>{onnx_info['max_abs_diff']:.2e}</b> (virtually zero).",
@@ -349,18 +349,17 @@ def _render_pdf(report: dict, charts: dict[str, Path]):
     story.append(Spacer(1, 4))
     story.append(RLImage(str(charts["cm"]), width=3.35 * inch, height=2.45 * inch))
 
-    story.append(Paragraph("Want Even Higher Accuracy for Free? (Optional Google Colab GPU Step)", h2))
+    story.append(Paragraph("Reproducing Training on a Free Google Colab GPU", h2))
     story.append(
         Paragraph(
-            "Your PC ran a fast CPU baseline on 5,000 training pairs. To train on all <b>61,856</b> identity-disjoint "
-            "training pairs for 30 epochs (~15 minutes on a free Google Colab T4 GPU), run this command on Colab "
-            "and copy the generated <b>reid_ahmed2015.onnx</b> into <b>web/public/models/</b>:",
+            "To reproduce or fine-tune on a free Google Colab T4 GPU using all CUHK03 labeled + detected images, "
+            "run <b>ml/train_accurate_reid.py</b> and copy the generated <b>reid_ahmed2015.onnx</b> into <b>web/public/models/</b>:",
             body,
         )
     )
     story.append(
         Paragraph(
-            "python ml/train.py --epochs 30 --batch-size 128 --max-train-pairs 0 --max-val-pairs 0 --hard-negative-epochs 5",
+            "python ml/train_accurate_reid.py --epochs 12",
             code_style,
         )
     )
@@ -431,7 +430,7 @@ def _render_pdf(report: dict, charts: dict[str, Path]):
                 "<b>Android (Chrome):</b> Open your Vercel URL -&gt; tap the three-dots menu (top-right) -&gt; tap <b>Add to Home screen</b> / <b>Install app</b>.",
                 "<b>iPhone / iPad (Safari):</b> Open your Vercel URL -&gt; tap the <b>Share icon (square with arrow)</b> -&gt; tap <b>Add to Home Screen</b>.",
                 "<b>Why it feels native:</b> Appears as a full-screen app icon, opens the phone camera &amp; video picker directly, caches the "
-                "<b>2.35 MB</b> INT8 ONNX model + WASM runtime offline via <b>public/sw.js</b>, and updates automatically whenever you redeploy to Vercel.",
+                f"<b>{onnx_info['size_mb']:.2f} MB</b> ONNX model + WASM runtime offline via <b>public/sw.js</b>, and updates automatically whenever you redeploy to Vercel.",
             ]
         )
     )
@@ -478,7 +477,7 @@ def _render_pdf(report: dict, charts: dict[str, Path]):
         ["Lab 12 (Front-End)", "Next.js TypeScript + Tailwind, Fetch API, Copy Result, Session History", "Typed ONNX inference + /api/telemetry client, Copy Result clipboard button, Last-5 Comparison History, plus Photo, Video Frame Grab, and Video Timeline Search."],
         ["Lab 13 (Git & CI)", "Clean monorepo, .gitignore (no secrets/data), GitHub Actions CI", ".gitignore excludes .env and 2.9 GB archive/; .github/workflows/ci.yml runs Python syntax checks, TypeScript lint, and Next.js build on every push/PR."],
         ["Lab 14 (Telemetry & DB)", "/health, /telemetry prediction & feedback logging, operational stats", "/api/health and /api/telemetry record mode, latency, probabilities, and Helpful/Not-Helpful feedback (ready for Neon PostgreSQL via DATABASE_URL)."],
-        ["Lab 15 (Vercel)", "Production URL, HTTPS, zero-warning build, multi-device verify", "Live at https://abdullah-mu-nine.vercel.app (2.35 MB INT8 ONNX + PWA offline Service Worker, verified on desktop & mobile)."],
+        ["Lab 15 (Vercel)", "Production URL, HTTPS, zero-warning build, multi-device verify", f"Live at https://abdullah-mu-nine.vercel.app ({onnx_info['size_mb']:.2f} MB ONNX + PWA offline Service Worker, verified on desktop & mobile)."],
         ["Lab 16 (Capstone)", "PSI Drift Detection, Model Card, Responsible AI Risk Register", "Monitor & Model Card tab computes live 5-bin Population Stability Index (PSI) drift and displays the full Model Card & 4-row Risk Register."],
     ]
     story.append(styled_table(labs_table, col_widths=[1.05 * inch, 2.05 * inch, page_w - 3.1 * inch]))

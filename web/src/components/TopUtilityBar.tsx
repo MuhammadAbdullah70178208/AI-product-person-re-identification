@@ -43,7 +43,7 @@ export default function TopUtilityBar({
                 Abdullah Re-ID Lab
               </h1>
               <span className="font-mono text-xs text-on-surface-variant">
-                CVPR 2015 · 2.35 MB ONNX
+                MobileNetV3-Part5 · 4.59 MB ONNX
               </span>
             </div>
             <p className="mt-0.5 text-xs text-on-surface-variant">

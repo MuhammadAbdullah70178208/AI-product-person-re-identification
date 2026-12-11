@@ -2,9 +2,9 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Abdullah Re-ID Lab · CVPR 2015 Query Console",
+  title: "Abdullah Re-ID Lab · Person Re-Identification Query Console",
   description:
-    "On-device Person Re-Identification query & video console powered by INT8 ONNX Runtime Web.",
+    "On-device Person Re-Identification query & video console powered by ONNX Runtime Web.",
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
