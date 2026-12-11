@@ -82,14 +82,13 @@ export async function getReIDSession(): Promise<OrtNS.InferenceSession> {
   return sessionPromise;
 }
 
-/**
- * Extracts a normalized crop from an Image, Video, or Canvas element, resizes to 60x160 RGB,
- * and returns NCHW Float32Array normalized with (v / 127.5 - 1.0) matching ml/dataset.py.
- */
-export function extractPreprocessedTensor(
+function drawNormalizedTensor(
   source: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement,
-  crop: CropBox = CROP_PRESETS.full
-): PreprocessedFrame {
+  crop: CropBox,
+  canvas: HTMLCanvasElement,
+  ctx: CanvasRenderingContext2D,
+  outTensor?: Float32Array
+): Float32Array {
   const srcW =
     source instanceof HTMLVideoElement
       ? source.videoWidth
@@ -112,24 +111,35 @@ export function extractPreprocessedTensor(
   const sw = Math.max(1, Math.floor(crop.w * srcW));
   const sh = Math.max(1, Math.floor(crop.h * srcH));
 
-  const canvas = document.createElement("canvas");
-  canvas.width = MODEL_IMG_WIDTH;
-  canvas.height = MODEL_IMG_HEIGHT;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("2D canvas context unavailable");
-
   ctx.drawImage(source, sx, sy, sw, sh, 0, 0, MODEL_IMG_WIDTH, MODEL_IMG_HEIGHT);
   const { data } = ctx.getImageData(0, 0, MODEL_IMG_WIDTH, MODEL_IMG_HEIGHT);
 
   const area = MODEL_IMG_WIDTH * MODEL_IMG_HEIGHT;
-  const tensorData = new Float32Array(3 * area);
+  const tensorData = outTensor ?? new Float32Array(3 * area);
 
   for (let i = 0; i < area; i++) {
     tensorData[i] = data[i * 4] / 127.5 - 1.0;
     tensorData[area + i] = data[i * 4 + 1] / 127.5 - 1.0;
     tensorData[2 * area + i] = data[i * 4 + 2] / 127.5 - 1.0;
   }
+  return tensorData;
+}
 
+/**
+ * Extracts a normalized crop from an Image, Video, or Canvas element, resizes to 60x160 RGB,
+ * and returns NCHW Float32Array normalized with (v / 127.5 - 1.0) matching ml/dataset.py.
+ */
+export function extractPreprocessedTensor(
+  source: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement,
+  crop: CropBox = CROP_PRESETS.full
+): PreprocessedFrame {
+  const canvas = document.createElement("canvas");
+  canvas.width = MODEL_IMG_WIDTH;
+  canvas.height = MODEL_IMG_HEIGHT;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("2D canvas context unavailable");
+
+  const tensorData = drawNormalizedTensor(source, crop, canvas, ctx);
   return {
     tensorData,
     previewDataUrl: canvas.toDataURL("image/png"),
@@ -178,19 +188,98 @@ export async function runPairInference(
   };
 }
 
+function clamp01(v: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, v));
+}
+
 function buildVideoCandidateCrops(videoW: number, videoH: number, smartMultiCrop: boolean): CropBox[] {
-  if (!smartMultiCrop || videoW / Math.max(1, videoH) < 0.75) {
+  const aspect = videoW / Math.max(1, videoH);
+  if (!smartMultiCrop) {
     return [CROP_PRESETS.full];
   }
-  // Pedestrian 3:8 aspect windows across wide frames + full frame
-  const cropW = Math.min(0.45, Math.max(0.24, (videoH * 0.375) / Math.max(1, videoW)));
-  const positions = [0.05, 0.5 - cropW / 2, Math.max(0.05, 0.95 - cropW)];
-  return [
-    { x: positions[0], y: 0.04, w: cropW, h: 0.92, label: "Left" },
-    { x: positions[1], y: 0.04, w: cropW, h: 0.92, label: "Center" },
-    { x: positions[2], y: 0.04, w: cropW, h: 0.92, label: "Right" },
-    CROP_PRESETS.full,
+  if (aspect < 0.75) {
+    return [CROP_PRESETS.full, { x: 0.14, y: 0.04, w: 0.72, h: 0.92, label: "Center" }];
+  }
+
+  // Pedestrian 3:8 full-height columns
+  const colW = clamp01((videoH * 0.375) / Math.max(1, videoW), 0.22, 0.45);
+  const crops: CropBox[] = [
+    { x: 0.04, y: 0.04, w: colW, h: 0.92, label: "Left" },
+    { x: 0.5 - colW / 2, y: 0.04, w: colW, h: 0.92, label: "Center" },
+    { x: Math.max(0.04, 0.96 - colW), y: 0.04, w: colW, h: 0.92, label: "Right" },
   ];
+
+  // For wide crowd surveillance frames (e.g., 16:9), also scan upper & lower pedestrian rows
+  if (aspect >= 1.15) {
+    const winH = 0.52;
+    const winW = clamp01((winH * 0.375) / aspect, 0.14, 0.3);
+    const xs = [0.03, 0.28, 0.56, Math.max(0.03, 0.97 - winW)];
+    const cols = ["L", "ML", "MR", "R"];
+    xs.forEach((x, idx) => {
+      crops.push({ x, y: 0.04, w: winW, h: winH, label: `Upper-${cols[idx]}` });
+      crops.push({ x, y: 0.44, w: winW, h: winH, label: `Lower-${cols[idx]}` });
+    });
+  }
+
+  crops.push(CROP_PRESETS.full);
+  return crops;
+}
+
+function detectMotionPersonCrops(
+  curr: Uint8ClampedArray,
+  prev: Uint8ClampedArray,
+  bufW: number,
+  bufH: number,
+  aspect: number
+): CropBox[] {
+  const gx = 12;
+  const gy = 6;
+  const cellEnergy = new Float32Array(gx * gy);
+  for (let py = 0; py < bufH; py++) {
+    const cy = Math.min(gy - 1, Math.floor((py * gy) / bufH));
+    for (let px = 0; px < bufW; px++) {
+      const idx = (py * bufW + px) * 4;
+      const diff =
+        Math.abs(curr[idx] - prev[idx]) +
+        Math.abs(curr[idx + 1] - prev[idx + 1]) +
+        Math.abs(curr[idx + 2] - prev[idx + 2]);
+      if (diff > 50) {
+        const cx = Math.min(gx - 1, Math.floor((px * gx) / bufW));
+        cellEnergy[cy * gx + cx] += diff;
+      }
+    }
+  }
+
+  const ranked: Array<{ cx: number; cy: number; score: number }> = [];
+  for (let cy = 0; cy < gy; cy++) {
+    for (let cx = 0; cx < gx; cx++) {
+      const score = cellEnergy[cy * gx + cx];
+      if (score > 1400) ranked.push({ cx, cy, score });
+    }
+  }
+  ranked.sort((a, b) => b.score - a.score);
+
+  const picked: Array<{ cx: number; cy: number }> = [];
+  for (const cand of ranked) {
+    if (picked.every((p) => Math.abs(p.cx - cand.cx) + Math.abs(p.cy - cand.cy) >= 3)) {
+      picked.push({ cx: cand.cx, cy: cand.cy });
+      if (picked.length >= 3) break;
+    }
+  }
+
+  const winH = 0.5;
+  const winW = clamp01((winH * 0.375) / Math.max(0.5, aspect), 0.14, 0.34);
+  return picked.map((p, idx) => {
+    const centerX = (p.cx + 0.5) / gx;
+    const centerY = (p.cy + 0.5) / gy;
+    return {
+      x: clamp01(centerX - winW / 2, 0, 1 - winW),
+      y: clamp01(centerY - winH / 2, 0, 1 - winH),
+      w: winW,
+      h: winH,
+      label: `Motion #${idx + 1}`,
+    };
+  });
 }
 
 function seekVideo(video: HTMLVideoElement, timeSec: number): Promise<void> {
@@ -239,7 +328,22 @@ export async function scanVideoForPerson(opts: {
   }
   if (timestamps.length === 0) timestamps.push(0);
 
-  const crops = buildVideoCandidateCrops(video.videoWidth, video.videoHeight, opts.smartMultiCrop);
+  const baseCrops = buildVideoCandidateCrops(video.videoWidth, video.videoHeight, opts.smartMultiCrop);
+  const aspect = video.videoWidth / Math.max(1, video.videoHeight);
+
+  const workCanvas = document.createElement("canvas");
+  workCanvas.width = MODEL_IMG_WIDTH;
+  workCanvas.height = MODEL_IMG_HEIGHT;
+  const workCtx = workCanvas.getContext("2d")!;
+  const tensorBuf = new Float32Array(3 * MODEL_IMG_WIDTH * MODEL_IMG_HEIGHT);
+
+  const motionW = 120;
+  const motionH = 68;
+  const motionCanvas = document.createElement("canvas");
+  motionCanvas.width = motionW;
+  motionCanvas.height = motionH;
+  const motionCtx = motionCanvas.getContext("2d")!;
+  let prevMotionData: Uint8ClampedArray | null = null;
 
   const snapCanvas = document.createElement("canvas");
   snapCanvas.width = 240;
@@ -252,22 +356,50 @@ export async function scanVideoForPerson(opts: {
     const t = timestamps[i];
     await seekVideo(video, t);
 
-    let best: VideoScanMatch | null = null;
-    for (const crop of crops) {
-      const frame = extractPreprocessedTensor(video, crop);
-      const pred = await runPairInference(opts.targetTensor, frame.tensorData);
-      if (!best || pred.probSame > best.probSame) {
-        snapCtx.drawImage(video, 0, 0, snapCanvas.width, snapCanvas.height);
-        best = {
-          timeSec: t,
-          probSame: pred.probSame,
-          cropLabel: crop.label ?? "Full",
-          previewDataUrl: frame.previewDataUrl,
-          snapshotDataUrl: snapCanvas.toDataURL("image/jpeg", 0.72),
-        };
+    let frameCrops = baseCrops;
+    if (opts.smartMultiCrop) {
+      motionCtx.drawImage(video, 0, 0, motionW, motionH);
+      const currMotionData = new Uint8ClampedArray(motionCtx.getImageData(0, 0, motionW, motionH).data);
+      if (prevMotionData) {
+        const motionCrops = detectMotionPersonCrops(currMotionData, prevMotionData, motionW, motionH, aspect);
+        if (motionCrops.length > 0) {
+          frameCrops = [...motionCrops, ...baseCrops];
+        }
+      }
+      prevMotionData = currMotionData;
+    }
+
+    let bestScore = -1;
+    let bestCrop: CropBox | null = null;
+    for (const crop of frameCrops) {
+      drawNormalizedTensor(video, crop, workCanvas, workCtx, tensorBuf);
+      const pred = await runPairInference(opts.targetTensor, tensorBuf);
+      if (pred.probSame > bestScore) {
+        bestScore = pred.probSame;
+        bestCrop = crop;
       }
     }
-    if (best) timeline.push(best);
+    if (bestCrop) {
+      drawNormalizedTensor(video, bestCrop, workCanvas, workCtx, tensorBuf);
+      snapCtx.drawImage(video, 0, 0, snapCanvas.width, snapCanvas.height);
+      if (bestCrop.w < 0.99 || bestCrop.h < 0.99) {
+        snapCtx.strokeStyle = bestScore >= 0.5 ? "#10b981" : "#0ea5e9";
+        snapCtx.lineWidth = 2.5;
+        snapCtx.strokeRect(
+          bestCrop.x * snapCanvas.width,
+          bestCrop.y * snapCanvas.height,
+          bestCrop.w * snapCanvas.width,
+          bestCrop.h * snapCanvas.height
+        );
+      }
+      timeline.push({
+        timeSec: t,
+        probSame: bestScore,
+        cropLabel: bestCrop.label ?? "Full",
+        previewDataUrl: workCanvas.toDataURL("image/png"),
+        snapshotDataUrl: snapCanvas.toDataURL("image/jpeg", 0.72),
+      });
+    }
     opts.onProgress(i + 1, timestamps.length);
   }
 

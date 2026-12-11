@@ -40,9 +40,57 @@ class PairwiseInferWrapper(nn.Module):
         return torch.softmax(self.core(img1, img2), dim=1)
 
 
-def augment_hwc(img: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+def apply_cloth_recolor_hwc(img: np.ndarray, rng: np.random.Generator, mode: str = "random") -> np.ndarray:
+    """
+    Recolor upper torso (20%-58% height) and/or lower body (58%-86% height) while
+    preserving head/hair (0%-20%), shoes/ankles (86%-100%), and clothing folds/edges.
+    """
+    h, w, _ = img.shape
+    out = img.astype(np.float32)
+    lum = (0.299 * out[:, :, 0] + 0.587 * out[:, :, 1] + 0.114 * out[:, :, 2]) / 255.0
+
+    if mode == "random":
+        r = rng.random()
+        regions = [(int(0.20 * h), int(0.58 * h))] if r < 0.6 else (
+            [(int(0.56 * h), int(0.86 * h))] if r < 0.8 else [(int(0.20 * h), int(0.58 * h)), (int(0.58 * h), int(0.86 * h))]
+        )
+    elif mode == "upper":
+        regions = [(int(0.20 * h), int(0.58 * h))]
+    else:
+        regions = [(int(0.20 * h), int(0.58 * h)), (int(0.58 * h), int(0.86 * h))]
+
+    palette = [
+        (28, 30, 36), (225, 225, 228), (185, 36, 42), (34, 86, 178),
+        (36, 138, 92), (210, 168, 46), (132, 62, 168), (206, 98, 42),
+        (78, 86, 98), (195, 165, 132),
+    ]
+    for y1, y2 in regions:
+        if rng.random() < 0.7:
+            c = np.array(palette[int(rng.integers(0, len(palette)))], dtype=np.float32)
+        else:
+            c = rng.uniform(25.0, 235.0, size=(3,)).astype(np.float32)
+        alpha_y = np.ones((y2 - y1, 1, 1), dtype=np.float32)
+        fade = min(6, (y2 - y1) // 4)
+        if fade > 0:
+            ramp = np.linspace(0.25, 1.0, fade, dtype=np.float32)[:, None, None]
+            alpha_y[:fade] = ramp
+            alpha_y[-fade:] = ramp[::-1]
+        band_lum = lum[y1:y2, :, None]
+        mean_l = max(0.2, float(band_lum.mean()))
+        rel_shade = np.clip(band_lum / (mean_l + 1e-4), 0.35, 1.55)
+        tinted = np.clip(rel_shade * c.reshape(1, 1, 3), 0.0, 255.0)
+        blend = 0.88 * alpha_y
+        out[y1:y2] = blend * tinted + (1.0 - blend) * out[y1:y2]
+
+    return np.clip(out, 0.0, 255.0).astype(np.uint8)
+
+
+def augment_hwc(img: np.ndarray, rng: np.random.Generator, cloth_change_prob: float = 0.0) -> np.ndarray:
     h, w, _ = img.shape
     out = img
+
+    if cloth_change_prob > 0.0 and rng.random() < cloth_change_prob:
+        out = apply_cloth_recolor_hwc(out, rng)
 
     # Scale/crop jitter (0.82 - 1.0)
     if rng.random() < 0.75:
@@ -264,6 +312,9 @@ def main():
     parser.add_argument("--k-imgs", type=int, default=4)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--max-batches-per-epoch", type=int, default=0)
+    parser.add_argument("--init-ckpt", type=Path, default=None)
+    parser.add_argument("--cloth-change-prob", type=float, default=0.0)
+    parser.add_argument("--report-out", type=Path, default=None)
     args = parser.parse_args()
 
     random.seed(args.seed)
@@ -331,10 +382,15 @@ def main():
     print(f"Loaded {len(image_cache)} unique images | Train IDs: {len(train_pids)} | Val pairs: {len(splits['val'])} | Test pairs: {len(splits['test'])}")
 
     model = MobileNetV3ReIDNet(pretrained=True, num_classes=len(train_pids), dropout_p=0.25).to(device)
+    if args.init_ckpt is not None and args.init_ckpt.exists():
+        print(f"Initializing weights from {args.init_ckpt}...", flush=True)
+        init_sd = torch.load(args.init_ckpt, map_location=device, weights_only=True)["model_state_dict"]
+        model.load_state_dict(init_sd, strict=False)
     backbone_params = list(model.features.parameters())
     head_params = [p for n, p in model.named_parameters() if not n.startswith("features.")]
+    lr_scale = 0.5 if args.init_ckpt is not None else 1.0
     optimizer = torch.optim.AdamW(
-        [{"params": backbone_params, "lr": 2.5e-4}, {"params": head_params, "lr": 8e-4}],
+        [{"params": backbone_params, "lr": 2.5e-4 * lr_scale}, {"params": head_params, "lr": 8e-4 * lr_scale}],
         weight_decay=5e-4,
     )
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, args.epochs), eta_min=2e-5)
@@ -343,7 +399,8 @@ def main():
     py_rng = random.Random(args.seed)
     best_val_acc = -1.0
     args.artifacts_dir.mkdir(parents=True, exist_ok=True)
-    best_ckpt = args.artifacts_dir / "best_mobilenet_reid.pt"
+    ckpt_name = "best_mobilenet_cloth_reid.pt" if args.cloth_change_prob > 0 else "best_mobilenet_reid.pt"
+    best_ckpt = args.artifacts_dir / ckpt_name
     history = []
 
     for epoch in range(1, args.epochs + 1):
@@ -366,7 +423,7 @@ def main():
                 choices = py_rng.choices(train_imgs_by_id[pid], k=args.k_imgs)
                 cls_id = pid_to_cls[pid]
                 for cname in choices:
-                    aug = augment_hwc(image_cache[cname], rng)
+                    aug = augment_hwc(image_cache[cname], rng, cloth_change_prob=args.cloth_change_prob)
                     batch_imgs.append(hwc_to_tensor(aug))
                     batch_cls.append(cls_id)
 
@@ -449,23 +506,38 @@ def main():
     best_sd = torch.load(best_ckpt, map_location=device, weights_only=True)["model_state_dict"]
     model.load_state_dict(best_sd)
 
-    # Fast threshold & head calibration on full training pairs (balances precision & recall)
+    # Fast threshold & head calibration on full training pairs (including cloth-changed views if enabled)
     model.eval()
     train_unique = sorted(set(train_df["image1"]) | set(train_df["image2"]))
     tr_feats: dict[str, tuple[torch.Tensor, torch.Tensor, torch.Tensor]] = {}
+    tr_cloth_feats: dict[str, tuple[torch.Tensor, torch.Tensor, torch.Tensor]] = {}
     with torch.no_grad():
         for s in range(0, len(train_unique), 128):
             bn = train_unique[s : s + 128]
             xs = torch.stack([hwc_to_tensor(image_cache[n]) for n in bn]).to(device)
             _, e, g, p = model.encode_features(xs)
             for i, n in enumerate(bn):
-                tr_feats[n] = (e[i], g[i], p[i])
+                tr_feats[n] = (e[i].cpu(), g[i].cpu(), p[i].cpu())
+            if args.cloth_change_prob > 0:
+                xs_cl = torch.stack([hwc_to_tensor(apply_cloth_recolor_hwc(image_cache[n], rng, "upper")) for n in bn]).to(device)
+                _, ec, gc, pc = model.encode_features(xs_cl)
+                for i, n in enumerate(bn):
+                    tr_cloth_feats[n] = (ec[i].cpu(), gc[i].cpu(), pc[i].cpu())
         e1_all = torch.stack([tr_feats[n][0] for n in train_df["image1"]])
         g1_all = torch.stack([tr_feats[n][1] for n in train_df["image1"]])
         p1_all = torch.stack([tr_feats[n][2] for n in train_df["image1"]])
-        e2_all = torch.stack([tr_feats[n][0] for n in train_df["image2"]])
-        g2_all = torch.stack([tr_feats[n][1] for n in train_df["image2"]])
-        p2_all = torch.stack([tr_feats[n][2] for n in train_df["image2"]])
+        if args.cloth_change_prob > 0:
+            use_cloth = torch.tensor(rng.random(len(train_df)) < args.cloth_change_prob)
+            e2_list = [tr_cloth_feats[n][0] if use_cloth[i] else tr_feats[n][0] for i, n in enumerate(train_df["image2"])]
+            g2_list = [tr_cloth_feats[n][1] if use_cloth[i] else tr_feats[n][1] for i, n in enumerate(train_df["image2"])]
+            p2_list = [tr_cloth_feats[n][2] if use_cloth[i] else tr_feats[n][2] for i, n in enumerate(train_df["image2"])]
+            e2_all = torch.stack(e2_list)
+            g2_all = torch.stack(g2_list)
+            p2_all = torch.stack(p2_list)
+        else:
+            e2_all = torch.stack([tr_feats[n][0] for n in train_df["image2"]])
+            g2_all = torch.stack([tr_feats[n][1] for n in train_df["image2"]])
+            p2_all = torch.stack([tr_feats[n][2] for n in train_df["image2"]])
         y_all = torch.from_numpy(train_df["label"].to_numpy(dtype=np.int64).copy())
 
     for p in model.parameters():
@@ -534,7 +606,8 @@ def main():
         "test_metrics": test_metrics,
         "onnx": onnx_info,
     }
-    (args.artifacts_dir / "training_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    report_path = args.report_out if args.report_out is not None else (args.artifacts_dir / "training_report.json")
+    report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print("TRAINING COMPLETE:", json.dumps({"test_metrics": test_metrics, "onnx": onnx_info}, indent=2), flush=True)
 
 
