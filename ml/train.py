@@ -13,6 +13,7 @@ import json
 import tempfile
 import time
 from pathlib import Path
+import os
 
 import numpy as np
 import onnx
@@ -23,7 +24,7 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
 
-from dataset import CUHK03PairsDataset, build_identity_splits, preload_image_cache
+from dataset import CUHK03PairsDataset, build_identity_splits, load_image_uint8, preload_image_cache
 from model import AhmedReIDNet, count_parameters
 
 
@@ -72,6 +73,7 @@ def export_to_onnx(
         onnx.save_model(proto, str(fp32_path), save_as_external_data=False)
         onnx.checker.check_model(proto)
 
+        fp32_size_mb = round(fp32_path.stat().st_size / (1024 * 1024), 3)
         if quantize_int8:
             quantize_dynamic(str(fp32_path), str(onnx_output_path), weight_type=QuantType.QUInt8)
         else:
@@ -88,9 +90,34 @@ def export_to_onnx(
     return {
         "onnx_path": str(onnx_output_path),
         "size_mb": round(onnx_output_path.stat().st_size / (1024 * 1024), 3),
+        "fp32_size_mb": fp32_size_mb,
         "quantized_int8": quantize_int8,
         "max_abs_diff": float(np.max(np.abs(pt_out - ort_out))),
         "opset": opset,
+    }
+
+
+def evaluate_onnx(onnx_path: Path, loader: DataLoader) -> dict[str, float]:
+    sess = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
+    tp = fp = tn = fn = total = 0
+    for img1, img2, labels in loader:
+        probs = sess.run(["probs"], {"img1": img1.numpy(), "img2": img2.numpy()})[0]
+        preds = np.argmax(probs, axis=1)
+        y = labels.numpy()
+        total += len(y)
+        tp += int(((preds == 1) & (y == 1)).sum())
+        fp += int(((preds == 1) & (y == 0)).sum())
+        tn += int(((preds == 0) & (y == 0)).sum())
+        fn += int(((preds == 0) & (y == 1)).sum())
+    acc = (tp + tn) / max(1, total)
+    prec = tp / max(1, tp + fp)
+    rec = tp / max(1, tp + fn)
+    f1 = 2 * prec * rec / max(1e-9, prec + rec)
+    return {
+        "int8_test_accuracy": round(acc, 5),
+        "int8_test_precision": round(prec, 5),
+        "int8_test_recall": round(rec, 5),
+        "int8_test_f1": round(f1, 5),
     }
 
 
@@ -151,6 +178,7 @@ def main():
     parser = argparse.ArgumentParser(description="Train Ahmed et al. (CVPR 2015) Re-ID model")
     parser.add_argument("--pairs-csv", type=Path, default=Path("archive/pairs.csv"))
     parser.add_argument("--images-dir", type=Path, default=Path("archive/archive/images_labeled"))
+    parser.add_argument("--detected-dir", type=Path, default=None, help="Optional archive/archive/images_detected dir to double training pairs")
     parser.add_argument("--artifacts-dir", type=Path, default=Path("ml/artifacts"))
     parser.add_argument("--onnx-out", type=Path, default=Path("web/public/models/reid_ahmed2015.onnx"))
     parser.add_argument("--epochs", type=int, default=8)
@@ -166,6 +194,8 @@ def main():
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if device.type == "cpu":
+        torch.set_num_threads(os.cpu_count() or 4)
     print(f"Using device: {device}")
 
     t0 = time.time()
@@ -173,23 +203,55 @@ def main():
     splits["train"] = _cap_balanced_pairs(splits["train"], args.max_train_pairs, args.seed)
     splits["val"] = _cap_balanced_pairs(splits["val"], args.max_val_pairs, args.seed)
 
-    split_summary = {}
-    all_filenames: list[str] = []
-    for name, df in splits.items():
-        all_filenames.extend(df["image1"].tolist())
-        all_filenames.extend(df["image2"].tolist())
-        split_summary[name] = {
+    base_filenames: list[str] = []
+    for df in splits.values():
+        base_filenames.extend(df["image1"].tolist())
+        base_filenames.extend(df["image2"].tolist())
+
+    args.artifacts_dir.mkdir(parents=True, exist_ok=True)
+    image_cache = preload_image_cache(base_filenames, args.images_dir)
+
+    if args.detected_dir is not None and args.detected_dir.exists():
+        det_files = {p.name for p in args.detected_dir.glob("*.png")}
+        tr_df = splits["train"]
+        mask = tr_df["image1"].isin(det_files) & tr_df["image2"].isin(det_files)
+        det_df = tr_df[mask].copy()
+        det_needed = sorted(set(det_df["image1"]) | set(det_df["image2"]))
+        for name in det_needed:
+            image_cache[f"det/{name}"] = load_image_uint8(args.detected_dir / name)
+        det_df["image1"] = "det/" + det_df["image1"]
+        det_df["image2"] = "det/" + det_df["image2"]
+        splits["train"] = pd.concat([tr_df, det_df], ignore_index=True)
+
+    split_summary = {
+        name: {
             "pairs": int(len(df)),
             "pos_same": int((df["label"] == 1).sum()),
             "neg_diff": int((df["label"] == 0).sum()),
         }
+        for name, df in splits.items()
+    }
+    print("Splits:", json.dumps(split_summary))
 
-    args.artifacts_dir.mkdir(parents=True, exist_ok=True)
-    image_cache = preload_image_cache(all_filenames, args.images_dir)
-
-    train_loader = DataLoader(CUHK03PairsDataset(splits["train"], image_cache, augment=True, seed=args.seed), batch_size=args.batch_size, shuffle=True)
-    val_loader = DataLoader(CUHK03PairsDataset(splits["val"], image_cache, augment=False, seed=args.seed), batch_size=args.batch_size, shuffle=False)
-    test_loader = DataLoader(CUHK03PairsDataset(splits["test"], image_cache, augment=False, seed=args.seed), batch_size=args.batch_size, shuffle=False)
+    loader_kw = {"num_workers": 2, "pin_memory": True} if device.type == "cuda" else {}
+    train_loader = DataLoader(
+        CUHK03PairsDataset(splits["train"], image_cache, augment=True, seed=args.seed),
+        batch_size=args.batch_size,
+        shuffle=True,
+        **loader_kw,
+    )
+    val_loader = DataLoader(
+        CUHK03PairsDataset(splits["val"], image_cache, augment=False, seed=args.seed),
+        batch_size=args.batch_size,
+        shuffle=False,
+        **loader_kw,
+    )
+    test_loader = DataLoader(
+        CUHK03PairsDataset(splits["test"], image_cache, augment=False, seed=args.seed),
+        batch_size=args.batch_size,
+        shuffle=False,
+        **loader_kw,
+    )
 
     model = AhmedReIDNet(dropout_p=0.25).to(device)
     criterion = nn.CrossEntropyLoss()
@@ -240,7 +302,7 @@ def main():
 
     if args.hard_negative_epochs > 0:
         model.eval()
-        train_eval_loader = DataLoader(CUHK03PairsDataset(splits["train"], image_cache, augment=False), batch_size=args.batch_size, shuffle=False)
+        train_eval_loader = DataLoader(CUHK03PairsDataset(splits["train"], image_cache, augment=False), batch_size=args.batch_size, shuffle=False, **loader_kw)
         hard_scores = []
         with torch.no_grad():
             for img1, img2, _ in train_eval_loader:
@@ -251,7 +313,7 @@ def main():
         neg_idx = np.where(labels_arr == 0)[0]
         selected_neg = neg_idx[np.argsort(-p_same[neg_idx])][: len(pos_idx)]
         hnm_df = splits["train"].iloc[np.concatenate([pos_idx, selected_neg])].reset_index(drop=True)
-        hnm_loader = DataLoader(CUHK03PairsDataset(hnm_df, image_cache, augment=True, seed=args.seed + 1), batch_size=args.batch_size, shuffle=True)
+        hnm_loader = DataLoader(CUHK03PairsDataset(hnm_df, image_cache, augment=True, seed=args.seed + 1), batch_size=args.batch_size, shuffle=True, **loader_kw)
 
         for name, param in model.named_parameters():
             param.requires_grad = name.startswith("fc")
@@ -271,6 +333,7 @@ def main():
 
     test_metrics = evaluate(model, test_loader, criterion, device)
     onnx_info = export_to_onnx(best_ckpt, args.onnx_out, quantize_int8=not args.no_quantize)
+    onnx_info.update(evaluate_onnx(args.onnx_out, test_loader))
     if best_ckpt.exists():
         best_ckpt.unlink()
 
