@@ -9,6 +9,7 @@ export interface MediaSlot {
   crop: CropPreset;
   preview60x160: string | null;
   tensorData: Float32Array | null;
+  faceEmb?: Float32Array | null;
   capturedTimeSec: number | null;
   label: string;
 }

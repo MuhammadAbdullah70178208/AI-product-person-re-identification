@@ -2,17 +2,67 @@ import type * as OrtNS from "onnxruntime-web/wasm";
 
 export const MODEL_IMG_WIDTH = 60;
 export const MODEL_IMG_HEIGHT = 160;
-export const MODEL_URL = "/models/reid_ahmed2015.onnx";
+export const REID_ENCODER_URL = "/models/reid_encoder.onnx";
+export const REID_PAIR_HEAD_URL = "/models/reid_pair_head.onnx";
+export const FACE_DET_URL = "/models/scrfd_500m.onnx";
+export const FACE_REC_URL = "/models/edgeface_xxs.onnx";
+export const MODEL_URL = REID_ENCODER_URL;
 export const ORT_WASM_CDN = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/";
 
+const FACE_DET_SIZE = 640;
+const FACE_ALIGN_SIZE = 112;
+const ARC_REF_112: ReadonlyArray<[number, number]> = [
+  [38.2946, 51.6963],
+  [73.5318, 51.5014],
+  [56.0252, 71.7366],
+  [41.5493, 92.3655],
+  [70.7299, 92.2041],
+];
+
+interface InferenceBundle {
+  ort: typeof OrtNS;
+  encoder: OrtNS.InferenceSession;
+  pairHead: OrtNS.InferenceSession;
+  faceDet: OrtNS.InferenceSession | null;
+  faceRec: OrtNS.InferenceSession | null;
+}
+
+interface EncodedBodyBatch {
+  e: Float32Array;
+  g: Float32Array;
+  p: Float32Array;
+  batchSize: number;
+}
+
+interface DetectedFace {
+  normBox: CropBox;
+  emb: Float32Array;
+  score: number;
+}
+
 let ortPromise: Promise<typeof OrtNS> | null = null;
-let sessionPromise: Promise<OrtNS.InferenceSession> | null = null;
+let bundlePromise: Promise<InferenceBundle> | null = null;
 
 async function getOrt(): Promise<typeof OrtNS> {
   if (!ortPromise) {
     ortPromise = import("onnxruntime-web/wasm");
   }
   return ortPromise;
+}
+
+async function fetchModelSession(
+  ort: typeof OrtNS,
+  url: string
+): Promise<OrtNS.InferenceSession> {
+  const resp = await fetch(url);
+  if (!resp.ok) {
+    throw new Error(`Model fetch failed (${url}): HTTP ${resp.status}`);
+  }
+  const bytes = new Uint8Array(await resp.arrayBuffer());
+  return ort.InferenceSession.create(bytes, {
+    executionProviders: ["wasm"],
+    graphOptimizationLevel: "all",
+  });
 }
 
 export interface CropBox {
@@ -28,6 +78,7 @@ export type CropPreset = "full" | "center" | "left" | "right";
 export interface PreprocessedFrame {
   tensorData: Float32Array;
   previewDataUrl: string;
+  faceEmb?: Float32Array | null;
 }
 
 export interface ReIDPrediction {
@@ -58,37 +109,37 @@ export function formatSec(sec: number): string {
   return `${String(mins).padStart(2, "0")}:${rem}`;
 }
 
-export async function getReIDSession(): Promise<OrtNS.InferenceSession> {
-  if (!sessionPromise) {
-    sessionPromise = (async () => {
+async function getInferenceBundle(): Promise<InferenceBundle> {
+  if (!bundlePromise) {
+    bundlePromise = (async () => {
       const ort = await getOrt();
       ort.env.wasm.wasmPaths = ORT_WASM_CDN;
       // Single-threaded WASM works everywhere (static Vercel, iOS Safari, Android Chrome) without COOP/COEP
       ort.env.wasm.numThreads = 1;
-      const resp = await fetch(MODEL_URL);
-      if (!resp.ok) {
-        throw new Error(`Model fetch failed: HTTP ${resp.status}`);
-      }
-      const modelBytes = new Uint8Array(await resp.arrayBuffer());
-      return ort.InferenceSession.create(modelBytes, {
-        executionProviders: ["wasm"],
-        graphOptimizationLevel: "all",
-      });
+      const [encoder, pairHead, faceDet, faceRec] = await Promise.all([
+        fetchModelSession(ort, REID_ENCODER_URL),
+        fetchModelSession(ort, REID_PAIR_HEAD_URL),
+        fetchModelSession(ort, FACE_DET_URL).catch(() => null),
+        fetchModelSession(ort, FACE_REC_URL).catch(() => null),
+      ]);
+      return { ort, encoder, pairHead, faceDet, faceRec };
     })().catch((err) => {
-      sessionPromise = null;
+      bundlePromise = null;
       throw err;
     });
   }
-  return sessionPromise;
+  return bundlePromise;
 }
 
-function drawNormalizedTensor(
-  source: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement,
-  crop: CropBox,
-  canvas: HTMLCanvasElement,
-  ctx: CanvasRenderingContext2D,
-  outTensor?: Float32Array
-): Float32Array {
+export async function getReIDSession(): Promise<OrtNS.InferenceSession> {
+  const b = await getInferenceBundle();
+  return b.encoder;
+}
+
+function getSourceDims(source: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement): {
+  srcW: number;
+  srcH: number;
+} {
   const srcW =
     source instanceof HTMLVideoElement
       ? source.videoWidth
@@ -101,11 +152,21 @@ function drawNormalizedTensor(
       : source instanceof HTMLImageElement
       ? source.naturalHeight
       : source.height;
-
   if (!srcW || !srcH) {
     throw new Error("Source media has zero dimensions");
   }
+  return { srcW, srcH };
+}
 
+function drawNormalizedTensor(
+  source: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement,
+  crop: CropBox,
+  canvas: HTMLCanvasElement,
+  ctx: CanvasRenderingContext2D,
+  outTensor?: Float32Array,
+  outOffset = 0
+): Float32Array {
+  const { srcW, srcH } = getSourceDims(source);
   const sx = Math.max(0, Math.floor(crop.x * srcW));
   const sy = Math.max(0, Math.floor(crop.y * srcH));
   const sw = Math.max(1, Math.floor(crop.w * srcW));
@@ -118,9 +179,9 @@ function drawNormalizedTensor(
   const tensorData = outTensor ?? new Float32Array(3 * area);
 
   for (let i = 0; i < area; i++) {
-    tensorData[i] = data[i * 4] / 127.5 - 1.0;
-    tensorData[area + i] = data[i * 4 + 1] / 127.5 - 1.0;
-    tensorData[2 * area + i] = data[i * 4 + 2] / 127.5 - 1.0;
+    tensorData[outOffset + i] = data[i * 4] / 127.5 - 1.0;
+    tensorData[outOffset + area + i] = data[i * 4 + 1] / 127.5 - 1.0;
+    tensorData[outOffset + 2 * area + i] = data[i * 4 + 2] / 127.5 - 1.0;
   }
   return tensorData;
 }
@@ -161,27 +222,315 @@ export async function preprocessImageSource(
   crop: CropBox = CROP_PRESETS.full
 ): Promise<PreprocessedFrame> {
   const img = await loadImageElement(srcUrl);
-  return extractPreprocessedTensor(img, crop);
+  const frame = extractPreprocessedTensor(img, crop);
+  const faceEmb = await extractPrimaryFaceEmbedding(img, crop);
+  return { ...frame, faceEmb };
+}
+
+async function encodeBodyBatch(
+  bundle: InferenceBundle,
+  packedTensors: Float32Array,
+  batchSize: number
+): Promise<EncodedBodyBatch> {
+  const tensor = new bundle.ort.Tensor("float32", packedTensors, [
+    batchSize,
+    3,
+    MODEL_IMG_HEIGHT,
+    MODEL_IMG_WIDTH,
+  ]);
+  const outs = await bundle.encoder.run({ img: tensor });
+  return {
+    e: new Float32Array(outs.e.data as Float32Array),
+    g: new Float32Array(outs.g.data as Float32Array),
+    p: new Float32Array(outs.p.data as Float32Array),
+    batchSize,
+  };
+}
+
+async function compareBodyBatch(
+  bundle: InferenceBundle,
+  target: EncodedBodyBatch,
+  cands: EncodedBodyBatch
+): Promise<Float32Array> {
+  const n = cands.batchSize;
+  const e1 = new Float32Array(n * 576);
+  const g1 = new Float32Array(n * 256);
+  const p1 = new Float32Array(n * 320);
+  for (let i = 0; i < n; i++) {
+    e1.set(target.e.subarray(0, 576), i * 576);
+    g1.set(target.g.subarray(0, 256), i * 256);
+    p1.set(target.p.subarray(0, 320), i * 320);
+  }
+  const outs = await bundle.pairHead.run({
+    e1: new bundle.ort.Tensor("float32", e1, [n, 576]),
+    e2: new bundle.ort.Tensor("float32", cands.e, [n, 576]),
+    g1: new bundle.ort.Tensor("float32", g1, [n, 256]),
+    g2: new bundle.ort.Tensor("float32", cands.g, [n, 256]),
+    p1: new bundle.ort.Tensor("float32", p1, [n, 64, 5]),
+    p2: new bundle.ort.Tensor("float32", cands.p, [n, 64, 5]),
+  });
+  const probs = outs.probs.data as Float32Array;
+  const sameProbs = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    sameProbs[i] = Number(probs[i * 2 + 1]);
+  }
+  return sameProbs;
+}
+
+function l2Normalize(vec: Float32Array): Float32Array {
+  let sq = 0;
+  for (let i = 0; i < vec.length; i++) sq += vec[i] * vec[i];
+  const inv = 1 / Math.sqrt(sq + 1e-12);
+  const out = new Float32Array(vec.length);
+  for (let i = 0; i < vec.length; i++) out[i] = vec[i] * inv;
+  return out;
+}
+
+function cosineSimilarity(a: Float32Array, b: Float32Array): number {
+  let dot = 0;
+  for (let i = 0; i < a.length; i++) dot += a[i] * b[i];
+  return dot;
+}
+
+function calibrateFaceCosine(cos: number): number {
+  return 1 / (1 + Math.exp(-13.0 * (cos - 0.32)));
+}
+
+function fuseBodyAndFaceScore(probBody: number, probFace: number | null): number {
+  if (probFace === null) return probBody;
+  if (probFace >= 0.5) {
+    return Math.max(probFace, 0.85 * probFace + 0.15 * probBody);
+  }
+  return 0.85 * probFace + 0.15 * probBody;
+}
+
+function createReusableCanvas(w: number, h: number): {
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+} {
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  return { canvas, ctx: canvas.getContext("2d")! };
+}
+
+async function detectFacesSCRFD(
+  source: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement,
+  crop: CropBox,
+  bundle: InferenceBundle,
+  detCanvasPair?: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D },
+  alignCanvasPair?: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D }
+): Promise<DetectedFace[]> {
+  if (!bundle.faceDet || !bundle.faceRec) return [];
+  const { srcW, srcH } = getSourceDims(source);
+  const sx = Math.max(0, Math.floor(crop.x * srcW));
+  const sy = Math.max(0, Math.floor(crop.y * srcH));
+  const sw = Math.max(1, Math.floor(crop.w * srcW));
+  const sh = Math.max(1, Math.floor(crop.h * srcH));
+
+  const sc = FACE_DET_SIZE / Math.max(sw, sh);
+  const nw = Math.max(1, Math.round(sw * sc));
+  const nh = Math.max(1, Math.round(sh * sc));
+
+  const detPair = detCanvasPair ?? createReusableCanvas(FACE_DET_SIZE, FACE_DET_SIZE);
+  detPair.ctx.fillStyle = "#000000";
+  detPair.ctx.fillRect(0, 0, FACE_DET_SIZE, FACE_DET_SIZE);
+  detPair.ctx.drawImage(source, sx, sy, sw, sh, 0, 0, nw, nh);
+  const { data } = detPair.ctx.getImageData(0, 0, FACE_DET_SIZE, FACE_DET_SIZE);
+
+  const area = FACE_DET_SIZE * FACE_DET_SIZE;
+  const detInput = new Float32Array(3 * area);
+  for (let i = 0; i < area; i++) {
+    detInput[i] = (data[i * 4] - 127.5) / 128.0;
+    detInput[area + i] = (data[i * 4 + 1] - 127.5) / 128.0;
+    detInput[2 * area + i] = (data[i * 4 + 2] - 127.5) / 128.0;
+  }
+
+  const outs = await bundle.faceDet.run({
+    "input.1": new bundle.ort.Tensor("float32", detInput, [1, 3, FACE_DET_SIZE, FACE_DET_SIZE]),
+  });
+
+  const heads: Array<{ stride: number; sName: string; bName: string; kName: string }> = [
+    { stride: 8, sName: "443", bName: "446", kName: "449" },
+    { stride: 16, sName: "468", bName: "471", kName: "474" },
+    { stride: 32, sName: "493", bName: "496", kName: "499" },
+  ];
+
+  const cands: Array<{ score: number; box: [number, number, number, number]; kps: number[] }> = [];
+  for (const h of heads) {
+    const scores = outs[h.sName].data as Float32Array;
+    const boxes = outs[h.bName].data as Float32Array;
+    const kps = outs[h.kName].data as Float32Array;
+    const gw = FACE_DET_SIZE / h.stride;
+    for (let mi = 0; mi < scores.length; mi++) {
+      const score = scores[mi];
+      if (score < 0.45) continue;
+      const cell = Math.floor(mi / 2);
+      const cx = (cell % gw) * h.stride;
+      const cy = Math.floor(cell / gw) * h.stride;
+      const x1 = (cx - boxes[mi * 4] * h.stride) / sc;
+      const y1 = (cy - boxes[mi * 4 + 1] * h.stride) / sc;
+      const x2 = (cx + boxes[mi * 4 + 2] * h.stride) / sc;
+      const y2 = (cy + boxes[mi * 4 + 3] * h.stride) / sc;
+      if (Math.min(x2 - x1, y2 - y1) < 18) continue;
+
+      const srcKps = new Array<number>(10);
+      for (let k = 0; k < 5; k++) {
+        srcKps[k * 2] = sx + (cx + kps[mi * 10 + k * 2] * h.stride) / sc;
+        srcKps[k * 2 + 1] = sy + (cy + kps[mi * 10 + k * 2 + 1] * h.stride) / sc;
+      }
+      cands.push({ score, box: [x1, y1, x2, y2], kps: srcKps });
+    }
+  }
+
+  if (cands.length === 0) return [];
+  cands.sort((a, b) => b.score - a.score);
+  const kept: typeof cands = [];
+  for (const c of cands) {
+    const b1 = c.box;
+    const a1 = (b1[2] - b1[0]) * (b1[3] - b1[1]);
+    const overlaps = kept.some((k) => {
+      const b2 = k.box;
+      const ix = Math.max(0, Math.min(b1[2], b2[2]) - Math.max(b1[0], b2[0]));
+      const iy = Math.max(0, Math.min(b1[3], b2[3]) - Math.max(b1[1], b2[1]));
+      const inter = ix * iy;
+      const a2 = (b2[2] - b2[0]) * (b2[3] - b2[1]);
+      return inter / (a1 + a2 - inter + 1e-6) > 0.4;
+    });
+    if (!overlaps) {
+      kept.push(c);
+      if (kept.length >= 5) break;
+    }
+  }
+
+  const alignPair = alignCanvasPair ?? createReusableCanvas(FACE_ALIGN_SIZE, FACE_ALIGN_SIZE);
+  const alignArea = FACE_ALIGN_SIZE * FACE_ALIGN_SIZE;
+  const recBatch = new Float32Array(kept.length * 3 * alignArea);
+
+  let dmX = 0;
+  let dmY = 0;
+  for (const [rx, ry] of ARC_REF_112) {
+    dmX += rx / 5;
+    dmY += ry / 5;
+  }
+
+  kept.forEach((f, idx) => {
+    let smX = 0;
+    let smY = 0;
+    for (let k = 0; k < 5; k++) {
+      smX += f.kps[k * 2] / 5;
+      smY += f.kps[k * 2 + 1] / 5;
+    }
+    let denom = 1e-9;
+    let numA = 0;
+    let numB = 0;
+    for (let k = 0; k < 5; k++) {
+      const scx = f.kps[k * 2] - smX;
+      const scy = f.kps[k * 2 + 1] - smY;
+      const dcx = ARC_REF_112[k][0] - dmX;
+      const dcy = ARC_REF_112[k][1] - dmY;
+      denom += scx * scx + scy * scy;
+      numA += scx * dcx + scy * dcy;
+      numB += scx * dcy - scy * dcx;
+    }
+    const a = numA / denom;
+    const b = numB / denom;
+    const tx = dmX - (a * smX - b * smY);
+    const ty = dmY - (b * smX + a * smY);
+
+    alignPair.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    alignPair.ctx.clearRect(0, 0, FACE_ALIGN_SIZE, FACE_ALIGN_SIZE);
+    alignPair.ctx.setTransform(a, b, -b, a, tx, ty);
+    alignPair.ctx.drawImage(source, 0, 0);
+    alignPair.ctx.setTransform(1, 0, 0, 1, 0, 0);
+
+    const { data: faceData } = alignPair.ctx.getImageData(0, 0, FACE_ALIGN_SIZE, FACE_ALIGN_SIZE);
+    const base = idx * 3 * alignArea;
+    for (let p = 0; p < alignArea; p++) {
+      recBatch[base + p] = (faceData[p * 4] - 127.5) / 127.5;
+      recBatch[base + alignArea + p] = (faceData[p * 4 + 1] - 127.5) / 127.5;
+      recBatch[base + 2 * alignArea + p] = (faceData[p * 4 + 2] - 127.5) / 127.5;
+    }
+  });
+
+  const recOut = await bundle.faceRec.run({
+    input: new bundle.ort.Tensor("float32", recBatch, [kept.length, 3, FACE_ALIGN_SIZE, FACE_ALIGN_SIZE]),
+  });
+  const allEmb = recOut.embedding.data as Float32Array;
+
+  return kept.map((f, idx) => {
+    const emb = l2Normalize(allEmb.subarray(idx * 512, (idx + 1) * 512));
+    const nx1 = clamp01((sx + f.box[0]) / srcW, 0, 1);
+    const ny1 = clamp01((sy + f.box[1]) / srcH, 0, 1);
+    const nx2 = clamp01((sx + f.box[2]) / srcW, 0, 1);
+    const ny2 = clamp01((sy + f.box[3]) / srcH, 0, 1);
+    return {
+      normBox: { x: nx1, y: ny1, w: Math.max(0.02, nx2 - nx1), h: Math.max(0.02, ny2 - ny1) },
+      emb,
+      score: f.score,
+    };
+  });
+}
+
+export async function extractPrimaryFaceEmbedding(
+  sourceOrUrl: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement | string,
+  crop: CropBox = CROP_PRESETS.full
+): Promise<Float32Array | null> {
+  try {
+    const bundle = await getInferenceBundle();
+    if (!bundle.faceDet || !bundle.faceRec) return null;
+    const source =
+      typeof sourceOrUrl === "string" ? await loadImageElement(sourceOrUrl) : sourceOrUrl;
+    const faces = await detectFacesSCRFD(source, crop, bundle);
+    return faces.length > 0 ? faces[0].emb : null;
+  } catch {
+    return null;
+  }
+}
+
+function buildPersonBoxFromFace(faceBox: CropBox, aspect: number, idx: number): CropBox {
+  const winH = clamp01(faceBox.h * 6.8, 0.45, 0.96);
+  const winW = clamp01(Math.max(faceBox.w * 3.4, (winH * 0.375) / Math.max(0.5, aspect)), 0.22, 0.48);
+  const cx = faceBox.x + faceBox.w / 2;
+  const x = clamp01(cx - winW / 2, 0, 1 - winW);
+  const y = clamp01(faceBox.y - faceBox.h * 0.4, 0, 1 - winH);
+  return { x, y, w: winW, h: winH, label: `Face+Body #${idx + 1}` };
 }
 
 export async function runPairInference(
   img1Data: Float32Array,
-  img2Data: Float32Array
+  img2Data: Float32Array,
+  faceEmb1?: Float32Array | null,
+  faceEmb2?: Float32Array | null
 ): Promise<ReIDPrediction> {
-  const [ort, session] = await Promise.all([getOrt(), getReIDSession()]);
-  const t1 = new ort.Tensor("float32", img1Data, [1, 3, MODEL_IMG_HEIGHT, MODEL_IMG_WIDTH]);
-  const t2 = new ort.Tensor("float32", img2Data, [1, 3, MODEL_IMG_HEIGHT, MODEL_IMG_WIDTH]);
+  const bundle = await getInferenceBundle();
+  const area3 = 3 * MODEL_IMG_HEIGHT * MODEL_IMG_WIDTH;
+  const packed = new Float32Array(2 * area3);
+  packed.set(img1Data, 0);
+  packed.set(img2Data, area3);
 
   const start = performance.now();
-  const outputs = await session.run({ img1: t1, img2: t2 });
+  const enc = await encodeBodyBatch(bundle, packed, 2);
+  const f1: EncodedBodyBatch = {
+    e: enc.e.subarray(0, 576),
+    g: enc.g.subarray(0, 256),
+    p: enc.p.subarray(0, 320),
+    batchSize: 1,
+  };
+  const f2: EncodedBodyBatch = {
+    e: enc.e.subarray(576, 1152),
+    g: enc.g.subarray(256, 512),
+    p: enc.p.subarray(320, 640),
+    batchSize: 1,
+  };
+  const bodyProbs = await compareBodyBatch(bundle, f1, f2);
+  const probBody = Number(bodyProbs[0]);
+  const probFace = faceEmb1 && faceEmb2 ? calibrateFaceCosine(cosineSimilarity(faceEmb1, faceEmb2)) : null;
+  const probSame = fuseBodyAndFaceScore(probBody, probFace);
   const inferenceMs = performance.now() - start;
 
-  const probs = outputs.probs.data as Float32Array;
-  const probDifferent = Number(probs[0]);
-  const probSame = Number(probs[1]);
-
   return {
-    probDifferent,
+    probDifferent: 1 - probSame,
     probSame,
     isSamePerson: probSame >= 0.5,
     inferenceMs,
@@ -201,23 +550,24 @@ function buildVideoCandidateCrops(videoW: number, videoH: number, smartMultiCrop
     return [CROP_PRESETS.full, { x: 0.14, y: 0.04, w: 0.72, h: 0.92, label: "Center" }];
   }
 
-  // Pedestrian 3:8 full-height columns
-  const colW = clamp01((videoH * 0.375) / Math.max(1, videoW), 0.22, 0.45);
+  // Overlapping full-height foreground pedestrian windows (cleanly frame close walkers)
+  const colW = clamp01(Math.max(0.36, (videoH * 0.42) / Math.max(1, videoW)), 0.3, 0.48);
   const crops: CropBox[] = [
-    { x: 0.04, y: 0.04, w: colW, h: 0.92, label: "Left" },
-    { x: 0.5 - colW / 2, y: 0.04, w: colW, h: 0.92, label: "Center" },
-    { x: Math.max(0.04, 0.96 - colW), y: 0.04, w: colW, h: 0.92, label: "Right" },
+    { x: 0.02, y: 0.03, w: colW, h: 0.94, label: "Left" },
+    { x: clamp01(0.32 - colW / 2, 0.02, 1 - colW), y: 0.03, w: colW, h: 0.94, label: "Mid-Left" },
+    { x: clamp01(0.68 - colW / 2, 0.02, 1 - colW), y: 0.03, w: colW, h: 0.94, label: "Mid-Right" },
+    { x: Math.max(0.02, 0.98 - colW), y: 0.03, w: colW, h: 0.94, label: "Right" },
   ];
 
-  // For wide crowd surveillance frames (e.g., 16:9), also scan upper & lower pedestrian rows
+  // Upper/lower pedestrian windows for wide crowd scenes
   if (aspect >= 1.15) {
-    const winH = 0.52;
-    const winW = clamp01((winH * 0.375) / aspect, 0.14, 0.3);
-    const xs = [0.03, 0.28, 0.56, Math.max(0.03, 0.97 - winW)];
-    const cols = ["L", "ML", "MR", "R"];
+    const winH = 0.54;
+    const winW = clamp01((winH * 0.4) / aspect, 0.18, 0.32);
+    const xs = [0.03, 0.5 - winW / 2, Math.max(0.03, 0.97 - winW)];
+    const cols = ["L", "C", "R"];
     xs.forEach((x, idx) => {
-      crops.push({ x, y: 0.04, w: winW, h: winH, label: `Upper-${cols[idx]}` });
-      crops.push({ x, y: 0.44, w: winW, h: winH, label: `Lower-${cols[idx]}` });
+      crops.push({ x, y: 0.03, w: winW, h: winH, label: `Upper-${cols[idx]}` });
+      crops.push({ x, y: 0.43, w: winW, h: winH, label: `Lower-${cols[idx]}` });
     });
   }
 
@@ -229,8 +579,7 @@ function detectMotionPersonCrops(
   curr: Uint8ClampedArray,
   prev: Uint8ClampedArray,
   bufW: number,
-  bufH: number,
-  aspect: number
+  bufH: number
 ): CropBox[] {
   const gx = 12;
   const gy = 6;
@@ -250,33 +599,58 @@ function detectMotionPersonCrops(
     }
   }
 
-  const ranked: Array<{ cx: number; cy: number; score: number }> = [];
-  for (let cy = 0; cy < gy; cy++) {
-    for (let cx = 0; cx < gx; cx++) {
-      const score = cellEnergy[cy * gx + cx];
-      if (score > 1400) ranked.push({ cx, cy, score });
+  const maxE = Math.max(...cellEnergy);
+  if (maxE < 1500) return [];
+  const activeThr = Math.max(1200, maxE * 0.28);
+
+  const visited = new Uint8Array(gx * gy);
+  const clusters: Array<{ minX: number; maxX: number; minY: number; maxY: number; mass: number }> = [];
+
+  for (let sy = 0; sy < gy; sy++) {
+    for (let sx = 0; sx < gx; sx++) {
+      const sIdx = sy * gx + sx;
+      if (visited[sIdx] || cellEnergy[sIdx] < activeThr) continue;
+      const stack = [[sx, sy]];
+      visited[sIdx] = 1;
+      let minX = sx;
+      let maxX = sx;
+      let minY = sy;
+      let maxY = sy;
+      let mass = 0;
+      while (stack.length > 0) {
+        const [cx, cy] = stack.pop()!;
+        mass += cellEnergy[cy * gx + cx];
+        if (cx < minX) minX = cx;
+        if (cx > maxX) maxX = cx;
+        if (cy < minY) minY = cy;
+        if (cy > maxY) maxY = cy;
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nx = cx + dx;
+          const ny = cy + dy;
+          if (nx >= 0 && nx < gx && ny >= 0 && ny < gy) {
+            const nIdx = ny * gx + nx;
+            if (!visited[nIdx] && cellEnergy[nIdx] >= activeThr * 0.65) {
+              visited[nIdx] = 1;
+              stack.push([nx, ny]);
+            }
+          }
+        }
+      }
+      clusters.push({ minX, maxX, minY, maxY, mass });
     }
   }
-  ranked.sort((a, b) => b.score - a.score);
 
-  const picked: Array<{ cx: number; cy: number }> = [];
-  for (const cand of ranked) {
-    if (picked.every((p) => Math.abs(p.cx - cand.cx) + Math.abs(p.cy - cand.cy) >= 3)) {
-      picked.push({ cx: cand.cx, cy: cand.cy });
-      if (picked.length >= 3) break;
-    }
-  }
-
-  const winH = 0.5;
-  const winW = clamp01((winH * 0.375) / Math.max(0.5, aspect), 0.14, 0.34);
-  return picked.map((p, idx) => {
-    const centerX = (p.cx + 0.5) / gx;
-    const centerY = (p.cy + 0.5) / gy;
+  clusters.sort((a, b) => b.mass - a.mass);
+  return clusters.slice(0, 3).map((cl, idx) => {
+    const x1 = clamp01(cl.minX / gx - 0.03, 0, 0.9);
+    const x2 = clamp01((cl.maxX + 1) / gx + 0.03, x1 + 0.16, 1);
+    const y1 = clamp01(cl.minY / gy - 0.06, 0, 0.8);
+    const y2 = clamp01((cl.maxY + 1) / gy + 0.08, y1 + 0.35, 1);
     return {
-      x: clamp01(centerX - winW / 2, 0, 1 - winW),
-      y: clamp01(centerY - winH / 2, 0, 1 - winH),
-      w: winW,
-      h: winH,
+      x: x1,
+      y: y1,
+      w: x2 - x1,
+      h: y2 - y1,
       label: `Motion #${idx + 1}`,
     };
   });
@@ -305,11 +679,24 @@ function seekVideo(video: HTMLVideoElement, timeSec: number): Promise<void> {
 export async function scanVideoForPerson(opts: {
   videoUrl: string;
   targetTensor: Float32Array;
+  targetFaceEmb?: Float32Array | null;
+  targetSnapshotUrl?: string | null;
+  targetCrop?: CropBox;
   stepSec: number;
   smartMultiCrop: boolean;
   onProgress: (done: number, total: number) => void;
   signal: AbortSignal;
 }): Promise<{ duration: number; timeline: VideoScanMatch[] }> {
+  const bundle = await getInferenceBundle();
+  const targetBody = await encodeBodyBatch(bundle, opts.targetTensor, 1);
+
+  const targetFaceEmb: Float32Array | null =
+    opts.targetFaceEmb !== undefined
+      ? opts.targetFaceEmb
+      : opts.targetSnapshotUrl
+      ? await extractPrimaryFaceEmbedding(opts.targetSnapshotUrl, opts.targetCrop ?? CROP_PRESETS.full)
+      : null;
+
   const video = document.createElement("video");
   video.muted = true;
   video.playsInline = true;
@@ -331,73 +718,115 @@ export async function scanVideoForPerson(opts: {
   const baseCrops = buildVideoCandidateCrops(video.videoWidth, video.videoHeight, opts.smartMultiCrop);
   const aspect = video.videoWidth / Math.max(1, video.videoHeight);
 
-  const workCanvas = document.createElement("canvas");
-  workCanvas.width = MODEL_IMG_WIDTH;
-  workCanvas.height = MODEL_IMG_HEIGHT;
-  const workCtx = workCanvas.getContext("2d")!;
-  const tensorBuf = new Float32Array(3 * MODEL_IMG_WIDTH * MODEL_IMG_HEIGHT);
+  const workPair = createReusableCanvas(MODEL_IMG_WIDTH, MODEL_IMG_HEIGHT);
+  const detPair = createReusableCanvas(FACE_DET_SIZE, FACE_DET_SIZE);
+  const alignPair = createReusableCanvas(FACE_ALIGN_SIZE, FACE_ALIGN_SIZE);
 
   const motionW = 120;
   const motionH = 68;
-  const motionCanvas = document.createElement("canvas");
-  motionCanvas.width = motionW;
-  motionCanvas.height = motionH;
-  const motionCtx = motionCanvas.getContext("2d")!;
+  const motionPair = createReusableCanvas(motionW, motionH);
   let prevMotionData: Uint8ClampedArray | null = null;
 
-  const snapCanvas = document.createElement("canvas");
-  snapCanvas.width = 240;
-  snapCanvas.height = Math.max(120, Math.round((240 * video.videoHeight) / Math.max(1, video.videoWidth)));
-  const snapCtx = snapCanvas.getContext("2d")!;
+  const snapH = Math.max(120, Math.round((240 * video.videoHeight) / Math.max(1, video.videoWidth)));
+  const snapPair = createReusableCanvas(240, snapH);
 
+  const area3 = 3 * MODEL_IMG_HEIGHT * MODEL_IMG_WIDTH;
   const timeline: VideoScanMatch[] = [];
+
   for (let i = 0; i < timestamps.length; i++) {
     if (opts.signal.aborted) break;
     const t = timestamps[i];
     await seekVideo(video, t);
 
-    let frameCrops = baseCrops;
-    if (opts.smartMultiCrop) {
-      motionCtx.drawImage(video, 0, 0, motionW, motionH);
-      const currMotionData = new Uint8ClampedArray(motionCtx.getImageData(0, 0, motionW, motionH).data);
-      if (prevMotionData) {
-        const motionCrops = detectMotionPersonCrops(currMotionData, prevMotionData, motionW, motionH, aspect);
-        if (motionCrops.length > 0) {
-          frameCrops = [...motionCrops, ...baseCrops];
-        }
-      }
-      prevMotionData = currMotionData;
-    }
-
     let bestScore = -1;
     let bestCrop: CropBox | null = null;
-    for (const crop of frameCrops) {
-      drawNormalizedTensor(video, crop, workCanvas, workCtx, tensorBuf);
-      const pred = await runPairInference(opts.targetTensor, tensorBuf);
-      if (pred.probSame > bestScore) {
-        bestScore = pred.probSame;
-        bestCrop = crop;
+    let bestFaceHighlight: CropBox | null = null;
+
+    // Path A: Fast face-guided detection + full-body box extraction
+    if (targetFaceEmb && bundle.faceDet && bundle.faceRec) {
+      const faces = await detectFacesSCRFD(video, CROP_PRESETS.full, bundle, detPair, alignPair);
+      if (faces.length > 0) {
+        const personBoxes = faces.map((f, idx) => buildPersonBoxFromFace(f.normBox, aspect, idx));
+        const packed = new Float32Array(personBoxes.length * area3);
+        personBoxes.forEach((box, idx) => {
+          drawNormalizedTensor(video, box, workPair.canvas, workPair.ctx, packed, idx * area3);
+        });
+        const candBodies = await encodeBodyBatch(bundle, packed, personBoxes.length);
+        const bodyProbs = await compareBodyBatch(bundle, targetBody, candBodies);
+        for (let idx = 0; idx < faces.length; idx++) {
+          const probFace = calibrateFaceCosine(cosineSimilarity(targetFaceEmb, faces[idx].emb));
+          const fused = fuseBodyAndFaceScore(Number(bodyProbs[idx]), probFace);
+          if (fused > bestScore) {
+            bestScore = fused;
+            bestCrop = personBoxes[idx];
+            bestFaceHighlight = faces[idx].normBox;
+          }
+        }
       }
     }
+
+    // Path B: Single-batch body Re-ID fallback when target/frame has no face match
+    if (bestScore < 0.5) {
+      let frameCrops = baseCrops;
+      if (opts.smartMultiCrop) {
+        motionPair.ctx.drawImage(video, 0, 0, motionW, motionH);
+        const currMotionData = new Uint8ClampedArray(
+          motionPair.ctx.getImageData(0, 0, motionW, motionH).data
+        );
+        if (prevMotionData) {
+          const motionCrops = detectMotionPersonCrops(currMotionData, prevMotionData, motionW, motionH);
+          if (motionCrops.length > 0) {
+            frameCrops = [...motionCrops, ...baseCrops];
+          }
+        }
+        prevMotionData = currMotionData;
+      }
+
+      const packed = new Float32Array(frameCrops.length * area3);
+      frameCrops.forEach((crop, idx) => {
+        drawNormalizedTensor(video, crop, workPair.canvas, workPair.ctx, packed, idx * area3);
+      });
+      const candBodies = await encodeBodyBatch(bundle, packed, frameCrops.length);
+      const bodyProbs = await compareBodyBatch(bundle, targetBody, candBodies);
+      for (let idx = 0; idx < frameCrops.length; idx++) {
+        const p = Number(bodyProbs[idx]);
+        if (p > bestScore) {
+          bestScore = p;
+          bestCrop = frameCrops[idx];
+          bestFaceHighlight = null;
+        }
+      }
+    }
+
     if (bestCrop) {
-      drawNormalizedTensor(video, bestCrop, workCanvas, workCtx, tensorBuf);
-      snapCtx.drawImage(video, 0, 0, snapCanvas.width, snapCanvas.height);
+      drawNormalizedTensor(video, bestCrop, workPair.canvas, workPair.ctx);
+      snapPair.ctx.drawImage(video, 0, 0, snapPair.canvas.width, snapPair.canvas.height);
       if (bestCrop.w < 0.99 || bestCrop.h < 0.99) {
-        snapCtx.strokeStyle = bestScore >= 0.5 ? "#10b981" : "#0ea5e9";
-        snapCtx.lineWidth = 2.5;
-        snapCtx.strokeRect(
-          bestCrop.x * snapCanvas.width,
-          bestCrop.y * snapCanvas.height,
-          bestCrop.w * snapCanvas.width,
-          bestCrop.h * snapCanvas.height
+        snapPair.ctx.strokeStyle = bestScore >= 0.5 ? "#10b981" : "#0ea5e9";
+        snapPair.ctx.lineWidth = 2.5;
+        snapPair.ctx.strokeRect(
+          bestCrop.x * snapPair.canvas.width,
+          bestCrop.y * snapPair.canvas.height,
+          bestCrop.w * snapPair.canvas.width,
+          bestCrop.h * snapPair.canvas.height
+        );
+      }
+      if (bestFaceHighlight) {
+        snapPair.ctx.strokeStyle = bestScore >= 0.5 ? "#22c55e" : "#f59e0b";
+        snapPair.ctx.lineWidth = 2;
+        snapPair.ctx.strokeRect(
+          bestFaceHighlight.x * snapPair.canvas.width,
+          bestFaceHighlight.y * snapPair.canvas.height,
+          bestFaceHighlight.w * snapPair.canvas.width,
+          bestFaceHighlight.h * snapPair.canvas.height
         );
       }
       timeline.push({
         timeSec: t,
         probSame: bestScore,
         cropLabel: bestCrop.label ?? "Full",
-        previewDataUrl: workCanvas.toDataURL("image/png"),
-        snapshotDataUrl: snapCanvas.toDataURL("image/jpeg", 0.72),
+        previewDataUrl: workPair.canvas.toDataURL("image/png"),
+        snapshotDataUrl: snapPair.canvas.toDataURL("image/jpeg", 0.72),
       });
     }
     opts.onProgress(i + 1, timestamps.length);

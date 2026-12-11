@@ -9,6 +9,7 @@ export interface GalleryCandidateItem {
   imageUrl: string;
   preview60x160: string;
   tensorData: Float32Array;
+  faceEmb?: Float32Array | null;
   prediction: ReIDPrediction | null;
 }
 

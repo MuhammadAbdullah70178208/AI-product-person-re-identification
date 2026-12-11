@@ -16,6 +16,7 @@ import {
   createSyntheticGalleryProbes,
   createSyntheticTestPair,
   extractPreprocessedTensor,
+  extractPrimaryFaceEmbedding,
   getReIDSession,
   preprocessImageSource,
   type ReIDPrediction,
@@ -112,7 +113,8 @@ export default function ReIDStudio() {
   const scoreGallery = async (
     queryTensor: Float32Array,
     items: GalleryCandidateItem[],
-    selectBest = false
+    selectBest = false,
+    queryFaceEmb?: Float32Array | null
   ) => {
     if (items.length === 0) return;
     setRankingBusy(true);
@@ -120,7 +122,12 @@ export default function ReIDStudio() {
       const scored = await Promise.all(
         items.map(async (item) => ({
           ...item,
-          prediction: await runPairInference(queryTensor, item.tensorData),
+          prediction: await runPairInference(
+            queryTensor,
+            item.tensorData,
+            queryFaceEmb,
+            item.faceEmb
+          ),
         }))
       );
       scored.sort((a, b) => (b.prediction?.probSame ?? 0) - (a.prediction?.probSame ?? 0));
@@ -138,6 +145,7 @@ export default function ReIDStudio() {
           crop: "full",
           preview60x160: active.preview60x160,
           tensorData: active.tensorData,
+          faceEmb: active.faceEmb ?? null,
           capturedTimeSec: null,
           label: active.label,
         });
@@ -204,6 +212,7 @@ export default function ReIDStudio() {
         imageUrl: c.imageUrl,
         preview60x160: candPres[idx].previewDataUrl,
         tensorData: candPres[idx].tensorData,
+        faceEmb: candPres[idx].faceEmb ?? null,
         prediction: null,
       }));
       setGallery(builtGallery);
@@ -215,6 +224,7 @@ export default function ReIDStudio() {
         crop: "full",
         preview60x160: queryPre.previewDataUrl,
         tensorData: queryPre.tensorData,
+        faceEmb: queryPre.faceEmb ?? null,
         capturedTimeSec: null,
         label: "ID #0412",
       });
@@ -225,13 +235,14 @@ export default function ReIDStudio() {
         crop: "full",
         preview60x160: builtGallery[0].preview60x160,
         tensorData: builtGallery[0].tensorData,
+        faceEmb: builtGallery[0].faceEmb ?? null,
         capturedTimeSec: null,
         label: builtGallery[0].label,
       });
 
       const ok = await initModel();
       if (ok && !cancelled) {
-        await scoreGallery(queryPre.tensorData, builtGallery, true);
+        await scoreGallery(queryPre.tensorData, builtGallery, true, queryPre.faceEmb ?? null);
       }
     })();
 
@@ -355,6 +366,7 @@ export default function ReIDStudio() {
       crop,
       preview60x160: pre.previewDataUrl,
       tensorData: pre.tensorData,
+      faceEmb: pre.faceEmb ?? null,
       capturedTimeSec: null,
       label,
     });
@@ -439,12 +451,14 @@ export default function ReIDStudio() {
     } else if (slot.kind === "video" && videoEl && videoEl.videoWidth > 0) {
       const pre = extractPreprocessedTensor(videoEl, CROP_PRESETS[crop]);
       const snap = grabVideoSnapshotUrl(videoEl);
+      const faceEmb = await extractPrimaryFaceEmbedding(videoEl, CROP_PRESETS[crop]);
       setter((prev) => ({
         ...prev,
         crop,
         snapshotUrl: snap,
         preview60x160: pre.previewDataUrl,
         tensorData: pre.tensorData,
+        faceEmb,
         capturedTimeSec: Number(videoEl.currentTime.toFixed(1)),
       }));
     } else {
@@ -452,7 +466,7 @@ export default function ReIDStudio() {
     }
   };
 
-  const captureVideoSlotFrame = (
+  const captureVideoSlotFrame = async (
     slot: MediaSlot,
     setter: React.Dispatch<React.SetStateAction<MediaSlot>>,
     videoEl: HTMLVideoElement | null
@@ -466,11 +480,13 @@ export default function ReIDStudio() {
     try {
       const pre = extractPreprocessedTensor(videoEl, CROP_PRESETS[slot.crop]);
       const snap = grabVideoSnapshotUrl(videoEl);
+      const faceEmb = await extractPrimaryFaceEmbedding(videoEl, CROP_PRESETS[slot.crop]);
       setter((prev) => ({
         ...prev,
         snapshotUrl: snap,
         preview60x160: pre.previewDataUrl,
         tensorData: pre.tensorData,
+        faceEmb,
         capturedTimeSec: Number(videoEl.currentTime.toFixed(1)),
       }));
     } catch (err) {
@@ -499,7 +515,19 @@ export default function ReIDStudio() {
     try {
       const left = swapped ? slotB : slotA;
       const right = swapped ? slotA : slotB;
-      const pred = await runPairInference(left.tensorData!, right.tensorData!);
+      const [faceA, faceB] = await Promise.all([
+        left.faceEmb !== undefined
+          ? left.faceEmb
+          : left.snapshotUrl
+          ? extractPrimaryFaceEmbedding(left.snapshotUrl, CROP_PRESETS[left.crop])
+          : null,
+        right.faceEmb !== undefined
+          ? right.faceEmb
+          : right.snapshotUrl
+          ? extractPrimaryFaceEmbedding(right.snapshotUrl, CROP_PRESETS[right.crop])
+          : null,
+      ]);
+      const pred = await runPairInference(left.tensorData!, right.tensorData!, faceA, faceB);
       setModelState("ready");
       const mode = slotA.kind === "video" || slotB.kind === "video" ? "video_frame" : "photo";
       const predictionId = await logPrediction(mode, pred.probSame, pred.inferenceMs);
@@ -521,6 +549,7 @@ export default function ReIDStudio() {
       crop: "full",
       preview60x160: item.preview60x160,
       tensorData: item.tensorData,
+      faceEmb: item.faceEmb ?? null,
       capturedTimeSec: null,
       label: item.label,
     });
@@ -529,7 +558,9 @@ export default function ReIDStudio() {
       try {
         const pred = await runPairInference(
           swapped ? item.tensorData : slotA.tensorData,
-          swapped ? slotA.tensorData : item.tensorData
+          swapped ? slotA.tensorData : item.tensorData,
+          swapped ? item.faceEmb : slotA.faceEmb,
+          swapped ? slotA.faceEmb : item.faceEmb
         );
         setResult(pred);
       } catch (err) {
@@ -556,6 +587,7 @@ export default function ReIDStudio() {
             imageUrl: url,
             preview60x160: pre.previewDataUrl,
             tensorData: pre.tensorData,
+            faceEmb: pre.faceEmb ?? null,
             prediction: null,
           };
         })
@@ -563,7 +595,7 @@ export default function ReIDStudio() {
       const next = [...gallery, ...newItems];
       setGallery(next);
       if (slotA.tensorData && modelState === "ready") {
-        await scoreGallery(slotA.tensorData, next, false);
+        await scoreGallery(slotA.tensorData, next, false, slotA.faceEmb);
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Could not add gallery photo");
@@ -602,6 +634,9 @@ export default function ReIDStudio() {
       const out = await scanVideoForPerson({
         videoUrl: searchVideoUrl,
         targetTensor: targetSlot.tensorData,
+        targetFaceEmb: targetSlot.faceEmb,
+        targetSnapshotUrl: targetSlot.snapshotUrl,
+        targetCrop: CROP_PRESETS[targetSlot.crop],
         stepSec,
         smartMultiCrop,
         onProgress: (done, total) => setScanProgress({ done, total }),
@@ -973,7 +1008,7 @@ export default function ReIDStudio() {
             canRank={Boolean(slotA.tensorData && modelState === "ready")}
             onSelectCandidate={handleSelectGalleryCandidate}
             onRankAll={() => {
-              if (slotA.tensorData) void scoreGallery(slotA.tensorData, gallery, false);
+              if (slotA.tensorData) void scoreGallery(slotA.tensorData, gallery, false, slotA.faceEmb);
             }}
             onAddPhotos={handleAddGalleryPhotos}
           />

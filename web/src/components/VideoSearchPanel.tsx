@@ -271,7 +271,7 @@ export default function VideoSearchPanel({
           />
 
           <p className="text-xs leading-snug text-on-surface-variant">
-            Upload a cropped target photo, use live camera, or grab a video frame. Appearance Re-ID tracks outfit color, patterns, and silhouette across angles (different clothes lower match scores).
+            Face+Body Hybrid Re-ID: when your face is visible in Target &amp; Video, SCRFD + EdgeFace matches your identity even across dress/outfit changes; for back-views or distant crowds, MobileNetV3 Body Re-ID takes over.
           </p>
         </div>
       </div>
@@ -291,7 +291,7 @@ export default function VideoSearchPanel({
               </p>
               {timeline.every((t) => t.probSame < 0.5) && (
                 <p className="mt-1 font-mono text-[11px] text-amber-700">
-                  No frame reached ≥50%: verify the target photo wears the same outfit as in the video and keep Multi-Crop enabled for wide scenes.
+                  No frame reached ≥50%: if facing away, wear matching clothes; if wearing a different dress, use a clear front/side-face Target photo and keep Multi-Crop enabled.
                 </p>
               )}
             </div>
