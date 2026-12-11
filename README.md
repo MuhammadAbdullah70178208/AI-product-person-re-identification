@@ -10,7 +10,7 @@ Slim, zero-server-cost PyTorch + FP32 ONNX + Next.js Progressive Web App (PWA) b
 - **Compare Photos / Video Frames:** Compare two photos (Gallery or Camera) or grab frames from uploaded videos, with `Full / Center / Left / Right` crop presets and live `60×160` network input preview.
 - **Search Person in Video:** Upload any `.mp4 / .webm / .mov` video (or try the built-in 4s synthetic demo video) to scan the timeline with **Smart Multi-Crop** (`Left / Center / Right / Full`) and jump directly to matching timestamps.
 - **Monitoring & Model Card:** Explicit confidence bands and error recovery, `/api/health` + `/api/telemetry` feedback stats, live PSI drift & Model Card tab, and GitHub Actions CI (`.github/workflows/ci.yml`).
-- **4.59 MB FP32 ONNX Model:** `1,188,002`-parameter `MobileNetV3ReIDNet` ONNX model (`92.87%` accuracy, `92.72%` F1, `94.73%` precision on `8,440` unseen test pairs) running 100% locally in WebAssembly.
+- **4.59 MB FP32 ONNX Model:** `1,188,002`-parameter `MobileNetV3ReIDNet` ONNX model (`93.05%` accuracy, `92.89%` F1, `94.95%` precision on `8,440` unseen test pairs) paired with on-device SCRFD-500M + EdgeFace-XXS (`112×112`) running 100% locally in WebAssembly.
 
 ## Minimal Project Structure
 - `ml/model.py` — `MobileNetV3ReIDNet` (`1,188,002` inference params, ImageNet-1K + 5-strip part embeddings) & `AhmedReIDNet` (`2,308,147`-param CVPR 2015 baseline).

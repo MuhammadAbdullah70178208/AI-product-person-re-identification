@@ -135,7 +135,7 @@ export default function BottomEvaluationStrip({ monitorStats }: BottomEvaluation
                 </table>
               </div>
               <p className="font-mono text-xs text-on-surface-variant">
-                Browser FP32 ONNX Verification (N=8,440 unseen CUHK03 pairs): 92.87% Accuracy · 92.72% F1 · 94.73% Precision.
+                Browser FP32 ONNX Verification (N=8,440 unseen CUHK03 pairs): 93.05% Accuracy · 92.89% F1 · 94.95% Precision.
               </p>
             </>
           ) : (

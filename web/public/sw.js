@@ -1,4 +1,4 @@
-const CACHE_NAME = "abdullah-reid-v17";
+const CACHE_NAME = "abdullah-reid-v18";
 const MODEL_ASSETS = [
   "/manifest.json",
   "/favicon.ico",

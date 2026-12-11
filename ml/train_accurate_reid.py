@@ -111,6 +111,16 @@ def augment_hwc(img: np.ndarray, rng: np.random.Generator, cloth_change_prob: fl
         arr = np.clip(out.astype(np.float32) * alpha + beta, 0.0, 255.0)
         out = arr.astype(np.uint8)
 
+    # Outer background border randomization (forces reliance on person, not walls/doors)
+    if rng.random() < 0.35:
+        out = out.copy()
+        bw = int(rng.integers(5, 11))
+        bg_c = rng.integers(35, 220, size=(1, 1, 3), dtype=np.uint8)
+        if rng.random() < 0.7:
+            out[:, :bw] = bg_c
+        if rng.random() < 0.7:
+            out[:, -bw:] = bg_c
+
     # Random Erasing (occlusion robustness)
     if rng.random() < 0.35:
         area = h * w * float(rng.uniform(0.03, 0.14))
@@ -399,7 +409,11 @@ def main():
     py_rng = random.Random(args.seed)
     best_val_acc = -1.0
     args.artifacts_dir.mkdir(parents=True, exist_ok=True)
-    ckpt_name = "best_mobilenet_cloth_reid.pt" if args.cloth_change_prob > 0 else "best_mobilenet_reid.pt"
+    ckpt_name = (
+        "best_mobilenet_cloth_reid.pt"
+        if args.cloth_change_prob > 0
+        else ("best_mobilenet_reid_v2.pt" if args.init_ckpt is not None else "best_mobilenet_reid.pt")
+    )
     best_ckpt = args.artifacts_dir / ckpt_name
     history = []
 
@@ -544,8 +558,8 @@ def main():
         p.requires_grad = False
     for p in model.pair_head.parameters():
         p.requires_grad = True
-    cal_opt = torch.optim.AdamW(model.pair_head.parameters(), lr=5e-4, weight_decay=1e-4)
-    for cal_ep in range(1, 5):
+    cal_opt = torch.optim.AdamW(model.pair_head.parameters(), lr=4e-4, weight_decay=1e-4)
+    for cal_ep in range(1, 7):
         model.pair_head.train()
         perm = torch.randperm(len(y_all))
         for s in range(0, len(y_all), 1024):
@@ -559,10 +573,14 @@ def main():
                 p1_all[idx].to(device),
                 p2_all[idx].to(device),
             )
-            F.cross_entropy(logits_c, y_all[idx].to(device)).backward()
+            tgt = y_all[idx].to(device)
+            ce = F.cross_entropy(logits_c, tgt, reduction="none")
+            pt = torch.softmax(logits_c, dim=1).gather(1, tgt.unsqueeze(1)).squeeze(1).detach()
+            focal_w = (1.0 - pt).pow(1.5) + 0.15
+            (ce * focal_w).mean().backward()
             cal_opt.step()
         cal_val = evaluate_pairs_fast(model, splits["val"], image_cache, device)
-        print(f"Calibration {cal_ep}/4 | val_acc={cal_val['accuracy']:.4f} | val_f1={cal_val['f1']:.4f}", flush=True)
+        print(f"Calibration {cal_ep}/6 | val_acc={cal_val['accuracy']:.4f} | val_f1={cal_val['f1']:.4f}", flush=True)
         if cal_val["accuracy"] >= best_val_acc:
             best_val_acc = cal_val["accuracy"]
             torch.save({"model_state_dict": model.state_dict()}, best_ckpt)

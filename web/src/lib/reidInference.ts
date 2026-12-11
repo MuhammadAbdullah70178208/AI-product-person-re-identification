@@ -319,7 +319,8 @@ async function detectFacesSCRFD(
   crop: CropBox,
   bundle: InferenceBundle,
   detCanvasPair?: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D },
-  alignCanvasPair?: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D }
+  alignCanvasPair?: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D },
+  minScore = 0.36
 ): Promise<DetectedFace[]> {
   if (!bundle.faceDet || !bundle.faceRec) return [];
   const { srcW, srcH } = getSourceDims(source);
@@ -365,7 +366,7 @@ async function detectFacesSCRFD(
     const gw = FACE_DET_SIZE / h.stride;
     for (let mi = 0; mi < scores.length; mi++) {
       const score = scores[mi];
-      if (score < 0.5) continue;
+      if (score < minScore) continue;
       const cell = Math.floor(mi / 2);
       const cx = (cell % gw) * h.stride;
       const cy = Math.floor(cell / gw) * h.stride;
@@ -373,13 +374,19 @@ async function detectFacesSCRFD(
       const y1 = (cy - boxes[mi * 4 + 1] * h.stride) / sc;
       const x2 = (cx + boxes[mi * 4 + 2] * h.stride) / sc;
       const y2 = (cy + boxes[mi * 4 + 3] * h.stride) / sc;
-      if (Math.min(x2 - x1, y2 - y1) < 10) continue;
+      const bw = x2 - x1;
+      const bh = y2 - y1;
+      if (Math.min(bw, bh) < 10 || bw / Math.max(1, bh) < 0.45 || bw / Math.max(1, bh) > 1.75) continue;
 
       const srcKps = new Array<number>(10);
       for (let k = 0; k < 5; k++) {
         srcKps[k * 2] = sx + (cx + kps[mi * 10 + k * 2] * h.stride) / sc;
         srcKps[k * 2 + 1] = sy + (cy + kps[mi * 10 + k * 2 + 1] * h.stride) / sc;
       }
+      // Verify upright face landmark geometry (eyes above mouth corners)
+      const eyesY = (srcKps[1] + srcKps[3]) * 0.5;
+      const mouthY = (srcKps[7] + srcKps[9]) * 0.5;
+      if (eyesY >= mouthY) continue;
       cands.push({ score, box: [x1, y1, x2, y2], kps: srcKps });
     }
   }
@@ -482,7 +489,16 @@ export async function extractPrimaryFaceEmbedding(
     if (!bundle.faceDet || !bundle.faceRec) return null;
     const source =
       typeof sourceOrUrl === "string" ? await loadImageElement(sourceOrUrl) : sourceOrUrl;
-    const faces = await detectFacesSCRFD(source, crop, bundle);
+    let faces = await detectFacesSCRFD(source, crop, bundle, undefined, undefined, 0.36);
+    if (faces.length === 0) {
+      const headZoom: CropBox = {
+        x: crop.x + crop.w * 0.08,
+        y: crop.y,
+        w: crop.w * 0.84,
+        h: crop.h * 0.52,
+      };
+      faces = await detectFacesSCRFD(source, headZoom, bundle, undefined, undefined, 0.34);
+    }
     return faces.length > 0 ? faces[0].emb : null;
   } catch {
     return null;
@@ -548,7 +564,14 @@ function buildVideoCandidateCrops(videoW: number, videoH: number, smartMultiCrop
     return [CROP_PRESETS.full];
   }
   if (aspect < 0.75) {
-    return [CROP_PRESETS.full, { x: 0.14, y: 0.04, w: 0.72, h: 0.92, label: "Center" }];
+    return [
+      { x: 0.0, y: 0.04, w: 0.54, h: 0.92, label: "Left" },
+      { x: 0.23, y: 0.04, w: 0.54, h: 0.92, label: "Center" },
+      { x: 0.46, y: 0.04, w: 0.54, h: 0.92, label: "Right" },
+      { x: 0.05, y: 0.04, w: 0.56, h: 0.58, label: "Upper-L" },
+      { x: 0.39, y: 0.04, w: 0.56, h: 0.58, label: "Upper-R" },
+      CROP_PRESETS.full,
+    ];
   }
 
   // Overlapping full-height foreground pedestrian windows (cleanly frame close walkers)
@@ -742,11 +765,13 @@ export async function scanVideoForPerson(opts: {
     let bestScore = -1;
     let bestCrop: CropBox | null = null;
     let bestFaceHighlight: CropBox | null = null;
+    let evaluatedWithFaces = false;
 
     // Path A: Fast face-guided detection + full-body box extraction
     if (targetFaceEmb && bundle.faceDet && bundle.faceRec) {
-      const faces = await detectFacesSCRFD(video, CROP_PRESETS.full, bundle, detPair, alignPair);
+      const faces = await detectFacesSCRFD(video, CROP_PRESETS.full, bundle, detPair, alignPair, 0.36);
       if (faces.length > 0) {
+        evaluatedWithFaces = true;
         const personBoxes = faces.map((f, idx) => buildPersonBoxFromFace(f.normBox, aspect, idx));
         const packed = new Float32Array(personBoxes.length * area3);
         personBoxes.forEach((box, idx) => {
@@ -766,8 +791,8 @@ export async function scanVideoForPerson(opts: {
       }
     }
 
-    // Path B: Single-batch body Re-ID fallback when target/frame has no face match
-    if (bestScore < 0.5) {
+    // Path B: Single-batch body Re-ID fallback only when no face was evaluated in this frame
+    if (!evaluatedWithFaces) {
       let frameCrops = baseCrops;
       if (opts.smartMultiCrop) {
         motionPair.ctx.drawImage(video, 0, 0, motionW, motionH);

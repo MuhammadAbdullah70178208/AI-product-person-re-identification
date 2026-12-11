@@ -1041,7 +1041,7 @@ export default function ReIDStudio() {
 
       <footer className="border-t border-outline-variant bg-surface-lowest">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-4 font-mono text-xs text-on-surface-variant sm:px-6">
-          <span>Abdullah Re-ID Lab · MobileNetV3 + 5-Strip Part Metric · CUHK03 (92.87% test accuracy)</span>
+          <span>Abdullah Re-ID Lab · MobileNetV3 + 5-Strip Part Metric · CUHK03 (93.05% test accuracy)</span>
           <span>100% on-device WebAssembly · Install free PWA on Android Chrome / iOS Safari</span>
         </div>
       </footer>
