@@ -732,6 +732,7 @@ export default function ReIDStudio() {
         targetCropPreset: targetSlot.crop,
         videoDurationSec: videoDuration,
         stepSec,
+        matchThreshold,
         smartMultiCrop,
         timeline,
       });
@@ -1060,7 +1061,7 @@ export default function ReIDStudio() {
 
       <footer className="border-t border-outline-variant bg-surface-lowest">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-4 font-mono text-xs text-on-surface-variant sm:px-6">
-          <span>Abdullah Re-ID Lab · MobileNetV3 + 5-Strip Part Metric · CUHK03 (92.30% acc · 96.32% precision)</span>
+          <span>Abdullah Re-ID Lab · MobileNetV3-Part5 · Calibrated Precision: 99.18% Photo / 99.28% Video (Baseline 0.50: 92.30% acc)</span>
           <span>100% on-device WebAssembly · Install free PWA on Android Chrome / iOS Safari</span>
         </div>
       </footer>

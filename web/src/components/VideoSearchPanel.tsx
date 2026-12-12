@@ -5,6 +5,7 @@ import { Expand, FileDown, Film, Loader2, ScanSearch, Square, Video } from "luci
 import type { MediaSlot } from "@/data/reidArchitecture";
 import {
   CALIBRATED_VIDEO_COSINE,
+  classifyVideoMatch,
   formatSec,
   groupVideoTracklets,
   MAX_VIDEO_SCAN_SAMPLES,
@@ -73,22 +74,19 @@ export default function VideoSearchPanel({
   const [modalFrame, setModalFrame] = useState<VideoScanMatch | null>(null);
 
   const getTier = (m: VideoScanMatch) => {
-    const passesCos =
-      Boolean(m.faceVerified) ||
-      m.bodyCosine === undefined ||
-      m.bodyCosine >= CALIBRATED_VIDEO_COSINE;
-    if (m.faceVerified && m.probSame >= matchThreshold) {
+    const tier = classifyVideoMatch(m, matchThreshold);
+    if (tier === "CONFIRMED") {
       return {
-        tier: "CONFIRMED" as const,
+        tier,
         label: "CONFIRMED IDENTITY",
         badgeClass: "bg-success-container text-on-success-container",
         borderClass: "border-success",
         barClass: "bg-success",
       };
     }
-    if (m.probSame >= matchThreshold && passesCos) {
+    if (tier === "POTENTIAL") {
       return {
-        tier: "POTENTIAL" as const,
+        tier,
         label: "POTENTIAL (APPEARANCE)",
         badgeClass: "bg-secondary-container text-on-secondary-container",
         borderClass: "border-secondary",
@@ -96,7 +94,7 @@ export default function VideoSearchPanel({
       };
     }
     return {
-      tier: "NO_MATCH" as const,
+      tier,
       label: "NO MATCH",
       badgeClass: "bg-surface-container text-on-surface-variant",
       borderClass: "border-outline-variant",
@@ -198,7 +196,7 @@ export default function VideoSearchPanel({
                 type="range"
                 min={0.5}
                 max={0.92}
-                step={0.02}
+                step={0.01}
                 value={matchThreshold}
                 onChange={(e) => onChangeMatchThreshold(Number(e.target.value))}
                 className="w-20 accent-primary"

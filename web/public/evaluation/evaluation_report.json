@@ -62,16 +62,20 @@
   ],
   "best_val_accuracy": 0.93561,
   "test_metrics": {
-    "accuracy": 0.92299,
-    "precision": 0.96316,
-    "recall": 0.87962,
-    "f1": 0.91949,
-    "tp": 3712,
-    "fp": 142,
-    "tn": 4078,
-    "fn": 508,
+    "accuracy": 0.85533,
+    "precision": 0.99277,
+    "recall": 0.71588,
+    "f1": 0.83189,
+    "fpr": 0.00521,
+    "fnr": 0.28412,
+    "tp": 3021,
+    "fp": 22,
+    "tn": 4198,
+    "fn": 1199,
     "samples": 8440,
-    "loss": 0.21407
+    "loss": 0.21407,
+    "roc_auc": 0.98412,
+    "pr_auc": 0.98494
   },
   "onnx": {
     "onnx_path": "ml\\artifacts\\reid_hp_test.onnx",
@@ -99,5 +103,52 @@
     "loss_curve.png",
     "accuracy_curve.png",
     "confusion_matrix.png"
-  ]
+  ],
+  "calibrated_photo_metrics": {
+    "accuracy": 0.85723,
+    "precision": 0.99184,
+    "recall": 0.72038,
+    "f1": 0.83459,
+    "fpr": 0.00592,
+    "fnr": 0.27962,
+    "tp": 3040,
+    "fp": 25,
+    "tn": 4195,
+    "fn": 1180,
+    "samples": 8440,
+    "loss": 0.21407
+  },
+  "calibrated_video_metrics": {
+    "accuracy": 0.85533,
+    "precision": 0.99277,
+    "recall": 0.71588,
+    "f1": 0.83189,
+    "fpr": 0.00521,
+    "fnr": 0.28412,
+    "tp": 3021,
+    "fp": 22,
+    "tn": 4198,
+    "fn": 1199,
+    "samples": 8440,
+    "loss": 0.21407
+  },
+  "baseline_050_metrics": {
+    "accuracy": 0.92299,
+    "precision": 0.96316,
+    "recall": 0.87962,
+    "f1": 0.91949,
+    "fpr": 0.03365,
+    "fnr": 0.12038,
+    "tp": 3712,
+    "fp": 142,
+    "tn": 4078,
+    "fn": 508,
+    "samples": 8440,
+    "loss": 0.21407
+  },
+  "operating_points": {
+    "calibrated_photo": "prob >= 0.72 and cos >= 0.25",
+    "calibrated_video": "prob >= 0.72 and cos >= 0.32",
+    "baseline_050": "prob >= 0.50 (uncalibrated default softmax)"
+  }
 }

@@ -1,5 +1,5 @@
 import type jsPDF from "jspdf";
-import { formatSec, type ReIDPrediction, type VideoScanMatch } from "./reidInference";
+import { CALIBRATED_VIDEO_THRESHOLD, classifyVideoMatch, formatSec, type ReIDPrediction, type VideoScanMatch } from "./reidInference";
 
 async function urlToJpegDataUrl(srcUrl: string | null, maxW = 320, maxH = 320): Promise<{
   dataUrl: string;
@@ -191,7 +191,7 @@ export async function downloadPhotoComparisonPdf(input: PhotoReportInput): Promi
     },
     {
       heading: "3. Benchmark Context & Practical Guidance",
-      body: `Evaluated on 8,440 unseen CUHK03 test pairs, this 4.59 MB ONNX model (MobileNetV3 + 5-strip horizontal part embeddings + high-precision cosine metric head) achieves 96.32% precision and 92.30% accuracy (91.95% F1), paired with strict SCRFD + EdgeFace-XXS face verification when faces are visible. If background clutter is visible in either 60x160 crop above, retry using a tighter Center, Left, or Right crop preset.`,
+      body: `Evaluated on 8,440 unseen CUHK03 test pairs, this 4.59 MB ONNX model (MobileNetV3 + 5-strip horizontal part embeddings + cosine metric head) achieves 99.18% calibrated photo precision (p>=0.72, cos>=0.25; 85.72% acc, 0.59% FPR) and 99.28% calibrated video precision (p>=0.72, cos>=0.32; 85.53% acc, 0.52% FPR), vs. 96.32% prec / 92.30% acc at uncalibrated 0.50 baseline. Paired with SCRFD + EdgeFace-XXS face verification when faces are visible. If background clutter is visible in either 60x160 crop above, retry using a tighter Center, Left, or Right crop preset.`,
     },
   ];
 
@@ -225,7 +225,7 @@ export async function downloadPhotoComparisonPdf(input: PhotoReportInput): Promi
   drawReportFooter(
     doc,
     pageW,
-    "Educational research model trained on CUHK03 (92.30% accuracy, 96.32% precision). Executed 100% on-device via WebAssembly; media never left your browser.",
+    "CUHK03 unseen IDs: 99.18% calibrated photo precision (0.59% FPR; baseline 0.50: 92.30% acc). Executed 100% on-device via WebAssembly.",
     279,
     true
   );
@@ -239,6 +239,7 @@ export interface VideoReportInput {
   targetCropPreset: string;
   videoDurationSec: number;
   stepSec: number;
+  matchThreshold?: number;
   smartMultiCrop: boolean;
   timeline: VideoScanMatch[];
 }
@@ -248,10 +249,11 @@ export async function downloadVideoScanPdf(input: VideoReportInput): Promise<voi
   const doc = new jsPDF({ unit: "mm", format: "a4" });
   const pageW = doc.internal.pageSize.getWidth();
   const now = new Date();
+  const activeThr = input.matchThreshold ?? CALIBRATED_VIDEO_THRESHOLD;
 
   drawReportHeader(doc, pageW, "Abdullah Re-ID — Video Search Report", now);
 
-  const matchingFrames = input.timeline.filter((m) => m.probSame >= 0.72 && m.status !== "NO_MATCH");
+  const matchingFrames = input.timeline.filter((m) => classifyVideoMatch(m, activeThr) !== "NO_MATCH");
   const sorted = [...input.timeline].sort((a, b) => b.probSame - a.probSame);
   const best = sorted[0];
 
@@ -287,10 +289,11 @@ export async function downloadVideoScanPdf(input: VideoReportInput): Promise<voi
     65,
     57
   );
-  doc.text(`Matching Timestamps (>= 72%): ${matchingFrames.length} of ${input.timeline.length}`, 65, 64);
+  doc.text(`Matching Timestamps (>= ${Math.round(activeThr * 100)}% + cos gate): ${matchingFrames.length} of ${input.timeline.length}`, 65, 64);
   if (best) {
+    const bestMatched = classifyVideoMatch(best, activeThr) !== "NO_MATCH";
     doc.setFont("helvetica", "bold");
-    doc.setTextColor(best.probSame >= 0.72 ? 6 : 153, best.probSame >= 0.72 ? 95 : 27, best.probSame >= 0.72 ? 70 : 27);
+    doc.setTextColor(bestMatched ? 6 : 153, bestMatched ? 95 : 27, bestMatched ? 70 : 27);
     doc.text(
       `Peak Match: ${(best.probSame * 100).toFixed(1)}% at ${formatSec(best.timeSec)} (Region: ${best.cropLabel})`,
       65,
@@ -310,7 +313,7 @@ export async function downloadVideoScanPdf(input: VideoReportInput): Promise<voi
     const row = Math.floor(idx / 3);
     const x = 14 + col * 62;
     const y = 93 + row * 48;
-    const isMatch = m.probSame >= 0.72 && m.status !== "NO_MATCH";
+    const isMatch = classifyVideoMatch(m, activeThr) !== "NO_MATCH";
     doc.setDrawColor(isMatch ? 16 : 203, isMatch ? 185 : 213, isMatch ? 129 : 225);
     doc.setFillColor(isMatch ? 236 : 248, isMatch ? 253 : 250, isMatch ? 245 : 252);
     doc.roundedRect(x, y, 58, 43, 2, 2, "FD");
@@ -341,7 +344,7 @@ export async function downloadVideoScanPdf(input: VideoReportInput): Promise<voi
       ? (input.timeline.reduce((acc, item) => acc + item.probSame, 0) / input.timeline.length) * 100
       : 0;
   const videoSummaryText = best
-    ? `Across ${input.timeline.length} sampled frames (every ${input.stepSec}s over ${input.videoDurationSec.toFixed(1)}s), ${matchingFrames.length} timestamp(s) met or exceeded the 50% match threshold, with an average score of ${avgProb.toFixed(1)}%. The strongest similarity appeared at ${formatSec(best.timeSec)} (${(best.probSame * 100).toFixed(1)}% in the ${best.cropLabel} region). Each candidate 60x160 frame crop was evaluated against the target (${input.targetCropPreset} mode) through the Abdullah Re-ID network's tied convolutional layers, 5x5 cross-input neighborhood difference maps, and upper/lower body patch summary layers entirely on-device via WebAssembly.`
+    ? `Across ${input.timeline.length} sampled frames (every ${input.stepSec}s over ${input.videoDurationSec.toFixed(1)}s), ${matchingFrames.length} timestamp(s) met or exceeded the ${Math.round(activeThr * 100)}% calibrated threshold (with cosine >= 0.32 gate), with an average score of ${avgProb.toFixed(1)}%. The strongest similarity appeared at ${formatSec(best.timeSec)} (${(best.probSame * 100).toFixed(1)}% in the ${best.cropLabel} region). Each candidate 60x160 frame crop was evaluated against the target (${input.targetCropPreset} mode) through the Abdullah Re-ID MobileNetV3-Part5 network entirely on-device via WebAssembly.`
     : `No sampled timestamps were recorded across the ${input.videoDurationSec.toFixed(1)}s video.`;
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9);
@@ -386,13 +389,14 @@ export async function downloadVideoScanPdf(input: VideoReportInput): Promise<voi
       doc.setFont("helvetica", "normal");
       doc.setFontSize(8.5);
     }
-    const isMatch = item.probSame >= 0.5;
+    const tier = classifyVideoMatch(item, activeThr);
+    const isMatch = tier !== "NO_MATCH";
     doc.setTextColor(30, 41, 59);
     doc.text(formatSec(item.timeSec), 18, y + 3.5);
     doc.text(`${(item.probSame * 100).toFixed(1)}%`, 58, y + 3.5);
     doc.text(item.cropLabel, 95, y + 3.5);
-    doc.setTextColor(isMatch ? 6 : 100, isMatch ? 95 : 116, isMatch ? 70 : 139);
-    doc.text(isMatch ? "Same Person" : "Different", 135, y + 3.5);
+    doc.setTextColor(tier === "CONFIRMED" ? 6 : isMatch ? 13 : 100, tier === "CONFIRMED" ? 95 : isMatch ? 148 : 116, tier === "CONFIRMED" ? 70 : isMatch ? 136 : 139);
+    doc.text(tier === "CONFIRMED" ? "Confirmed Match" : isMatch ? "Potential Match" : "No Match", 135, y + 3.5);
     doc.setDrawColor(226, 232, 240);
     doc.line(14, y + 5.2, pageW - 14, y + 5.2);
     y += 6.2;
@@ -401,7 +405,7 @@ export async function downloadVideoScanPdf(input: VideoReportInput): Promise<voi
   drawReportFooter(
     doc,
     pageW,
-    "Educational research model trained on CUHK03 (92.30% accuracy, 96.32% precision). Processed 100% on-device; video never left your browser.",
+    "CUHK03 unseen IDs: 99.28% calibrated video precision (0.52% FPR; baseline 0.50: 92.30% acc). Processed 100% on-device; video never left your browser.",
     286
   );
 

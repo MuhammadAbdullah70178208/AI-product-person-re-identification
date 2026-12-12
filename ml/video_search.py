@@ -228,11 +228,20 @@ def extract_video_detections(
                 break
             if frame_idx % frame_step == 0:
                 boxes = detect_pedestrians_in_frame(frame, fgbg=fgbg)
-                crops = [frame[y : y + h, x : x + w] for ((x, y, w, h), _) in boxes]
+                valid_boxes: list[tuple[tuple[int, int, int, int], str]] = []
+                crops: list[np.ndarray] = []
+                for (bx, by, bw, bh), det_label in boxes:
+                    if bw < 24 or bh < 60 or bh < bw * 1.1:
+                        continue
+                    crop = frame[by : by + bh, bx : bx + bw]
+                    if crop.size == 0 or float(np.std(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY))) < 18.0:
+                        continue
+                    valid_boxes.append(((bx, by, bw, bh), det_label))
+                    crops.append(crop)
                 if crops:
                     es, gs, ps = engine.encode_crops(crops)
                     ts = round(frame_idx / fps, 2)
-                    for i, ((bbox, det_label)) in enumerate(boxes):
+                    for i, (bbox, det_label) in enumerate(valid_boxes):
                         detections.append(
                             VideoDetection(
                                 frame_index=frame_idx,
@@ -274,8 +283,9 @@ def search_person_in_video(
     query_path: Path,
     engine: ReidOnnxEngine,
     interval_sec: float = 1.0,
-    threshold: float = 0.50,
-    confirm_threshold: float = 0.78,
+    threshold: float = 0.72,
+    confirm_threshold: float = 0.85,
+    min_cosine: float = 0.32,
     top_k: int = 10,
     out_dir: Path | None = None,
 ) -> dict[str, Any]:
@@ -286,9 +296,10 @@ def search_person_in_video(
         return {
             "video": video_meta,
             "query": {"path": str(query_path), "bbox": q_bbox, "detector": q_det},
-            "thresholds": {"potential": threshold, "confirmed": confirm_threshold},
+            "thresholds": {"potential": threshold, "min_cosine": min_cosine, "confirmed": confirm_threshold},
             "confirmed_matches": 0,
             "potential_matches": 0,
+            "tracklets": [],
             "matches": [],
         }
 
@@ -297,38 +308,19 @@ def search_person_in_video(
     g_p = np.stack([d.p for d in detections], axis=0)
     pair_scores, cos_scores = engine.score_against_query(q_e, q_g, q_p, g_e, g_g, g_p)
 
+    # Apply cosine eligibility BEFORE ranking per-frame candidates (matches browser reidInference.ts)
     best_by_frame: dict[int, tuple[int, float, float]] = {}
     for i, det in enumerate(detections):
-        bx, by, bw, bh = det.bbox
-        if bw < 24 or bh < 60 or bh < bw * 1.1:
-            continue
-        sc = float(pair_scores[i])
+        raw_sc = float(pair_scores[i])
         cs = float(cos_scores[i])
+        gated_sc = raw_sc if cs >= min_cosine else min(raw_sc, 0.49)
         prev = best_by_frame.get(det.frame_index)
-        if prev is None or sc > prev[1]:
-            best_by_frame[det.frame_index] = (i, sc, cs)
+        if prev is None or gated_sc > prev[1]:
+            best_by_frame[det.frame_index] = (i, gated_sc, cs)
 
-    # Filter out flat/low-contrast background crops before ranking
-    cap_q = cv2.VideoCapture(str(video_path))
-    valid_ranked_pool: list[tuple[int, float, float]] = []
-    try:
-        for det_idx, sc, cs in sorted(best_by_frame.values(), key=lambda x: -x[1]):
-            det = detections[det_idx]
-            cap_q.set(cv2.CAP_PROP_POS_FRAMES, det.frame_index)
-            ok_q, fr_q = cap_q.read()
-            if not ok_q or fr_q is None:
-                continue
-            x, y, w, h = det.bbox
-            crop_q = fr_q[y : y + h, x : x + w]
-            if crop_q.size == 0 or float(np.std(cv2.cvtColor(crop_q, cv2.COLOR_BGR2GRAY))) < 18.0:
-                continue
-            valid_ranked_pool.append((det_idx, sc, cs))
-            if top_k > 0 and len(valid_ranked_pool) >= max(top_k, 16):
-                break
-    finally:
-        cap_q.release()
-
-    ranked = valid_ranked_pool[:top_k] if top_k > 0 else valid_ranked_pool
+    ranked = sorted(best_by_frame.values(), key=lambda x: -x[1])
+    if top_k > 0:
+        ranked = ranked[:top_k]
 
     if out_dir is not None:
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -337,7 +329,6 @@ def search_person_in_video(
     matches: list[SearchMatch] = []
     confirmed_count = 0
     potential_count = 0
-    min_cosine = 0.32
 
     try:
         for rank_idx, (det_idx, sc, cs) in enumerate(ranked, start=1):
@@ -434,6 +425,7 @@ def main():
     parser.add_argument("--pair-head", type=Path, default=Path("web/public/models/reid_pair_head.onnx"))
     parser.add_argument("--interval-sec", type=float, default=1.0)
     parser.add_argument("--threshold", type=float, default=0.72, help="Calibrated minimum PairHead score for Potential Match")
+    parser.add_argument("--min-cosine", type=float, default=0.32, help="Minimum normalized embedding cosine similarity")
     parser.add_argument("--confirm-threshold", type=float, default=0.85, help="Confirmed threshold (requires multi-cue face verification)")
     parser.add_argument("--top-k", type=int, default=8)
     parser.add_argument("--out-dir", type=Path, default=Path("ml/artifacts/video_search_out"))
@@ -447,6 +439,7 @@ def main():
         interval_sec=args.interval_sec,
         threshold=args.threshold,
         confirm_threshold=args.confirm_threshold,
+        min_cosine=args.min_cosine,
         top_k=args.top_k,
         out_dir=args.out_dir,
     )

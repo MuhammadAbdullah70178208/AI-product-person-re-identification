@@ -36,12 +36,16 @@ def compute_classification_metrics(
     acc = (tp + tn) / max(1, total)
     prec = tp / max(1, tp + fp)
     rec = tp / max(1, tp + fn)
+    fpr = fp / max(1, fp + tn)
+    fnr = fn / max(1, fn + tp)
     f1 = 2 * prec * rec / max(1e-9, prec + rec)
     out: dict[str, float | int] = {
         "accuracy": round(acc, 5),
         "precision": round(prec, 5),
         "recall": round(rec, 5),
         "f1": round(f1, 5),
+        "fpr": round(fpr, 5),
+        "fnr": round(fnr, 5),
         "tp": tp,
         "fp": fp,
         "tn": tn,
@@ -51,6 +55,24 @@ def compute_classification_metrics(
     if loss is not None:
         out["loss"] = round(float(loss), 5)
     return out
+
+
+def _roc_and_pr_auc(scores: np.ndarray, labels: np.ndarray) -> tuple[float, float]:
+    order = np.argsort(-scores, kind="mergesort")
+    y = labels[order]
+    n_pos = max(1, int((labels == 1).sum()))
+    n_neg = max(1, int((labels == 0).sum()))
+    tps = np.cumsum(y == 1)
+    fps = np.cumsum(y == 0)
+    tpr = np.concatenate([[0.0], tps / n_pos])
+    fpr = np.concatenate([[0.0], fps / n_neg])
+    roc_auc = float(np.trapezoid(tpr, fpr)) if hasattr(np, "trapezoid") else float(np.trapz(tpr, fpr))
+
+    prec = tps / np.maximum(1, tps + fps)
+    rec = tps / n_pos
+    rec_prev = np.concatenate([[0.0], rec[:-1]])
+    pr_auc = float(((rec - rec_prev) * prec).sum())
+    return round(roc_auc, 5), round(pr_auc, 5)
 
 
 def _hwc_to_tensor(img_hwc: np.ndarray) -> torch.Tensor:
@@ -255,7 +277,7 @@ def save_evaluation_charts(
     ax.set_yticklabels(labels)
     ax.set_xlabel("Predicted Label")
     ax.set_ylabel("True Label")
-    ax.set_title("Unseen Identity Test Confusion Matrix", fontsize=11, fontweight="bold", color="#0f172a")
+    ax.set_title("Unseen Test Confusion Matrix (Calibrated Video: p>=0.72, cos>=0.32)", fontsize=10, fontweight="bold", color="#0f172a")
     thresh = cm.max() / 2.0
     for i in range(2):
         for j in range(2):
@@ -351,9 +373,22 @@ def evaluate_mobilenet_checkpoint(
         )
     logits = torch.cat(logits_chunks, dim=0)
     loss = float(F.cross_entropy(logits, torch.from_numpy(lbl.copy())).item())
-    preds = logits.argmax(dim=1).numpy()
+    probs = F.softmax(logits, dim=1)[:, 1].numpy()
+    cos_sims = (e1 * e2).sum(dim=1).cpu().numpy()
 
-    test_metrics = compute_classification_metrics(preds, lbl, loss=loss)
+    baseline_050_metrics = compute_classification_metrics((probs >= 0.50).astype(np.int64), lbl, loss=loss)
+    calibrated_photo_metrics = compute_classification_metrics(
+        ((probs >= 0.72) & (cos_sims >= 0.25)).astype(np.int64), lbl, loss=loss
+    )
+    calibrated_video_metrics = compute_classification_metrics(
+        ((probs >= 0.72) & (cos_sims >= 0.32)).astype(np.int64), lbl, loss=loss
+    )
+    roc_auc, pr_auc = _roc_and_pr_auc(probs, lbl)
+
+    # Default test_metrics reflects active calibrated video production operating point
+    test_metrics = dict(calibrated_video_metrics)
+    test_metrics["roc_auc"] = roc_auc
+    test_metrics["pr_auc"] = pr_auc
     retrieval_metrics = evaluate_retrieval_mobilenet(model, queries, gallery, image_cache, device)
 
     history: list[dict[str, Any]] = []
@@ -362,9 +397,17 @@ def evaluate_mobilenet_checkpoint(
         existing_report = json.loads(report_path.read_text(encoding="utf-8"))
         history = existing_report.get("history", [])
 
-    charts = save_evaluation_charts(history, test_metrics, charts_dir, mirror_dir=web_eval_dir)
+    charts = save_evaluation_charts(history, calibrated_video_metrics, charts_dir, mirror_dir=web_eval_dir)
 
     existing_report["test_metrics"] = test_metrics
+    existing_report["calibrated_photo_metrics"] = calibrated_photo_metrics
+    existing_report["calibrated_video_metrics"] = calibrated_video_metrics
+    existing_report["baseline_050_metrics"] = baseline_050_metrics
+    existing_report["operating_points"] = {
+        "calibrated_photo": "prob >= 0.72 and cos >= 0.25",
+        "calibrated_video": "prob >= 0.72 and cos >= 0.32",
+        "baseline_050": "prob >= 0.50 (uncalibrated default softmax)",
+    }
     existing_report["retrieval_metrics"] = retrieval_metrics
     existing_report["charts"] = charts
     report_path.write_text(json.dumps(existing_report, indent=2), encoding="utf-8")
@@ -373,7 +416,14 @@ def evaluate_mobilenet_checkpoint(
         web_eval_dir.mkdir(parents=True, exist_ok=True)
         (web_eval_dir / "evaluation_report.json").write_text(json.dumps(existing_report, indent=2), encoding="utf-8")
 
-    return {"test_metrics": test_metrics, "retrieval_metrics": retrieval_metrics, "charts": charts}
+    return {
+        "test_metrics": test_metrics,
+        "calibrated_photo_metrics": calibrated_photo_metrics,
+        "calibrated_video_metrics": calibrated_video_metrics,
+        "baseline_050_metrics": baseline_050_metrics,
+        "retrieval_metrics": retrieval_metrics,
+        "charts": charts,
+    }
 
 
 def main():

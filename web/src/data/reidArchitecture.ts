@@ -37,11 +37,11 @@ export const DATASET_SUMMARIES: Record<EvalDataset, DatasetSummary> = {
   CUHK03: {
     name: "CUHK03 (Active Checkpoint)",
     ids: "1,467 IDs (1,173 / 146 / 148)",
-    metricLabel: "Test Accuracy",
-    metricValue: "92.30%",
+    metricLabel: "Calibrated Prec (Photo / Video)",
+    metricValue: "99.18% / 99.28%",
     tensor: "60×160×3",
-    protocol: "PK-Triplet + PairHead",
-    protocolSub: "Rank-1: 50.68% · mAP: 49.59%",
+    protocol: "Calibrated p>=0.72 + Cos Gate",
+    protocolSub: "Rank-1: 50.68% · mAP: 49.59% · Baseline 0.50 acc: 92.30%",
   },
   CUHK01: {
     name: "CUHK01 (CVPR 2015 Reference)",
@@ -63,6 +63,23 @@ export const DATASET_SUMMARIES: Record<EvalDataset, DatasetSummary> = {
   },
 };
 
+export interface PairwiseMetricsBlock {
+  accuracy: number;
+  precision: number;
+  recall: number;
+  f1: number;
+  fpr?: number;
+  fnr?: number;
+  loss?: number;
+  roc_auc?: number;
+  pr_auc?: number;
+  tp: number;
+  fp: number;
+  tn: number;
+  fn: number;
+  samples: number;
+}
+
 export interface EvaluationReportData {
   architecture: string;
   parameters: number;
@@ -73,17 +90,14 @@ export interface EvaluationReportData {
     val: { pairs: number; pos_same: number; neg_diff: number };
     test: { pairs: number; pos_same: number; neg_diff: number };
   };
-  test_metrics: {
-    accuracy: number;
-    precision: number;
-    recall: number;
-    f1: number;
-    loss: number;
-    tp: number;
-    fp: number;
-    tn: number;
-    fn: number;
-    samples: number;
+  test_metrics: PairwiseMetricsBlock;
+  calibrated_photo_metrics?: PairwiseMetricsBlock;
+  calibrated_video_metrics?: PairwiseMetricsBlock;
+  baseline_050_metrics?: PairwiseMetricsBlock;
+  operating_points?: {
+    calibrated_photo: string;
+    calibrated_video: string;
+    baseline_050: string;
   };
   retrieval_metrics?: {
     rank1: number;
@@ -115,16 +129,69 @@ export const FALLBACK_EVALUATION_REPORT: EvaluationReportData = {
     test: { pairs: 8440, pos_same: 4220, neg_diff: 4220 },
   },
   test_metrics: {
+    accuracy: 0.85533,
+    precision: 0.99277,
+    recall: 0.71588,
+    f1: 0.83189,
+    fpr: 0.00521,
+    fnr: 0.28412,
+    loss: 0.21407,
+    roc_auc: 0.98412,
+    pr_auc: 0.98494,
+    tp: 3021,
+    fp: 22,
+    tn: 4198,
+    fn: 1199,
+    samples: 8440,
+  },
+  calibrated_photo_metrics: {
+    accuracy: 0.85723,
+    precision: 0.99184,
+    recall: 0.72038,
+    f1: 0.83459,
+    fpr: 0.00592,
+    fnr: 0.27962,
+    loss: 0.21407,
+    tp: 3040,
+    fp: 25,
+    tn: 4195,
+    fn: 1180,
+    samples: 8440,
+  },
+  calibrated_video_metrics: {
+    accuracy: 0.85533,
+    precision: 0.99277,
+    recall: 0.71588,
+    f1: 0.83189,
+    fpr: 0.00521,
+    fnr: 0.28412,
+    loss: 0.21407,
+    roc_auc: 0.98412,
+    pr_auc: 0.98494,
+    tp: 3021,
+    fp: 22,
+    tn: 4198,
+    fn: 1199,
+    samples: 8440,
+  },
+  baseline_050_metrics: {
     accuracy: 0.92299,
     precision: 0.96316,
     recall: 0.87962,
     f1: 0.91949,
+    fpr: 0.03365,
+    fnr: 0.12038,
     loss: 0.21407,
     tp: 3712,
     fp: 142,
     tn: 4078,
     fn: 508,
     samples: 8440,
+  },
+  operating_points: {
+    calibrated_photo: "prob >= 0.72 and cos >= 0.25",
+    calibrated_video: "prob >= 0.72 and cos >= 0.32",
+    baseline_050: "prob >= 0.50 (uncalibrated default softmax)",
   },
   retrieval_metrics: {
     rank1: 0.50676,

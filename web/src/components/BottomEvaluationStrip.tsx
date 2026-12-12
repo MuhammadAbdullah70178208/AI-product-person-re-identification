@@ -19,6 +19,7 @@ interface BottomEvaluationStripProps {
 
 export default function BottomEvaluationStrip({ monitorStats }: BottomEvaluationStripProps) {
   const [tab, setTab] = useState<"metrics" | "charts" | "status">("metrics");
+  const [cmView, setCmView] = useState<"video" | "photo" | "baseline">("video");
   const [report, setReport] = useState<EvaluationReportData>(FALLBACK_EVALUATION_REPORT);
 
   useEffect(() => {
@@ -34,8 +35,16 @@ export default function BottomEvaluationStrip({ monitorStats }: BottomEvaluation
     };
   }, []);
 
-  const tm = report.test_metrics;
+  const photoM = report.calibrated_photo_metrics ?? report.test_metrics;
+  const videoM = report.calibrated_video_metrics ?? report.test_metrics;
+  const baseM = report.baseline_050_metrics;
   const rm = report.retrieval_metrics;
+  const activeCm =
+    cmView === "photo"
+      ? { label: "Calibrated Photo (p>=0.72, cos>=0.25)", data: photoM }
+      : cmView === "baseline" && baseM
+        ? { label: "Historical Baseline (p>=0.50, Not Prod)", data: baseM }
+        : { label: "Calibrated Video (p>=0.72, cos>=0.32)", data: videoM };
   const pct = (v: number | undefined) => (v !== undefined ? `${(v * 100).toFixed(2)}%` : "—");
 
   return (
@@ -86,71 +95,142 @@ export default function BottomEvaluationStrip({ monitorStats }: BottomEvaluation
 
       {tab === "metrics" && (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          <div className="overflow-x-auto rounded border border-outline-variant lg:col-span-7">
-            <table className="w-full border-collapse text-left text-xs">
-              <thead className="border-b border-outline-variant bg-surface-low">
-                <tr>
-                  <th className="px-3 py-2 font-semibold text-on-surface">Pairwise Test Metric</th>
-                  <th className="px-3 py-2 text-right font-semibold text-on-surface">Score</th>
-                  <th className="px-3 py-2 font-semibold text-on-surface">Retrieval Metric (148 Queries / 725 Gallery)</th>
-                  <th className="px-3 py-2 text-right font-semibold text-on-surface">Score</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-outline-variant font-mono tabular-nums">
-                <tr>
-                  <td className="px-3 py-2 text-on-surface">Test Accuracy (N={tm.samples.toLocaleString()})</td>
-                  <td className="px-3 py-2 text-right font-semibold text-primary">{pct(tm.accuracy)}</td>
-                  <td className="px-3 py-2 text-on-surface">Rank-1 Identification</td>
-                  <td className="px-3 py-2 text-right font-semibold text-primary">{pct(rm?.rank1)}</td>
-                </tr>
-                <tr>
-                  <td className="px-3 py-2 text-on-surface">Precision</td>
-                  <td className="px-3 py-2 text-right font-semibold text-success">{pct(tm.precision)}</td>
-                  <td className="px-3 py-2 text-on-surface">Rank-5 Identification</td>
-                  <td className="px-3 py-2 text-right text-on-surface">{pct(rm?.rank5)}</td>
-                </tr>
-                <tr>
-                  <td className="px-3 py-2 text-on-surface">Recall</td>
-                  <td className="px-3 py-2 text-right text-on-surface">{pct(tm.recall)}</td>
-                  <td className="px-3 py-2 text-on-surface">Rank-10 Identification</td>
-                  <td className="px-3 py-2 text-right text-on-surface">{pct(rm?.rank10)}</td>
-                </tr>
-                <tr>
-                  <td className="px-3 py-2 text-on-surface">F1-Score / Cross-Entropy Loss</td>
-                  <td className="px-3 py-2 text-right text-on-surface">
-                    {pct(tm.f1)} / {tm.loss.toFixed(4)}
-                  </td>
-                  <td className="px-3 py-2 text-on-surface">Mean Average Precision (mAP)</td>
-                  <td className="px-3 py-2 text-right font-semibold text-primary">{pct(rm?.mAP)}</td>
-                </tr>
-              </tbody>
-            </table>
+          <div className="flex flex-col gap-3 lg:col-span-8">
+            <div className="overflow-x-auto rounded border border-outline-variant">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead className="border-b border-outline-variant bg-surface-low">
+                  <tr>
+                    <th className="px-3 py-2 font-semibold text-on-surface">Operating Point (Unseen IDs · N={videoM.samples.toLocaleString()})</th>
+                    <th className="px-2.5 py-2 text-right font-semibold text-on-surface">Prec</th>
+                    <th className="px-2.5 py-2 text-right font-semibold text-on-surface">Recall</th>
+                    <th className="px-2.5 py-2 text-right font-semibold text-on-surface">F1</th>
+                    <th className="px-2.5 py-2 text-right font-semibold text-on-surface">FPR</th>
+                    <th className="px-2.5 py-2 text-right font-semibold text-on-surface">FNR</th>
+                    <th className="px-2.5 py-2 text-right font-semibold text-on-surface">Acc</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-outline-variant font-mono tabular-nums">
+                  <tr className="bg-surface-lowest">
+                    <td className="px-3 py-2 text-on-surface">
+                      <span className="font-semibold text-primary">Calibrated Photo</span>{" "}
+                      <span className="text-[11px] text-on-surface-variant">(p≥0.72, cos≥0.25)</span>
+                    </td>
+                    <td className="px-2.5 py-2 text-right font-semibold text-success">{pct(photoM.precision)}</td>
+                    <td className="px-2.5 py-2 text-right text-on-surface">{pct(photoM.recall)}</td>
+                    <td className="px-2.5 py-2 text-right text-on-surface">{pct(photoM.f1)}</td>
+                    <td className="px-2.5 py-2 text-right font-semibold text-success">{pct(photoM.fpr)}</td>
+                    <td className="px-2.5 py-2 text-right text-on-surface-variant">{pct(photoM.fnr)}</td>
+                    <td className="px-2.5 py-2 text-right text-on-surface">{pct(photoM.accuracy)}</td>
+                  </tr>
+                  <tr className="bg-surface-lowest">
+                    <td className="px-3 py-2 text-on-surface">
+                      <span className="font-semibold text-primary">Calibrated Video</span>{" "}
+                      <span className="text-[11px] text-on-surface-variant">(p≥0.72, cos≥0.32)</span>
+                    </td>
+                    <td className="px-2.5 py-2 text-right font-semibold text-success">{pct(videoM.precision)}</td>
+                    <td className="px-2.5 py-2 text-right text-on-surface">{pct(videoM.recall)}</td>
+                    <td className="px-2.5 py-2 text-right text-on-surface">{pct(videoM.f1)}</td>
+                    <td className="px-2.5 py-2 text-right font-semibold text-success">{pct(videoM.fpr)}</td>
+                    <td className="px-2.5 py-2 text-right text-on-surface-variant">{pct(videoM.fnr)}</td>
+                    <td className="px-2.5 py-2 text-right text-on-surface">{pct(videoM.accuracy)}</td>
+                  </tr>
+                  {baseM && (
+                    <tr className="bg-surface-low/60">
+                      <td className="px-3 py-2 text-on-surface-variant">
+                        <span>Baseline Reference</span>{" "}
+                        <span className="text-[11px]">(p≥0.50 uncalibrated · Not Prod)</span>
+                      </td>
+                      <td className="px-2.5 py-2 text-right text-on-surface-variant">{pct(baseM.precision)}</td>
+                      <td className="px-2.5 py-2 text-right text-on-surface-variant">{pct(baseM.recall)}</td>
+                      <td className="px-2.5 py-2 text-right text-on-surface-variant">{pct(baseM.f1)}</td>
+                      <td className="px-2.5 py-2 text-right text-error">{pct(baseM.fpr)}</td>
+                      <td className="px-2.5 py-2 text-right text-on-surface-variant">{pct(baseM.fnr)}</td>
+                      <td className="px-2.5 py-2 text-right text-on-surface-variant">{pct(baseM.accuracy)}</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 font-mono text-xs tabular-nums sm:grid-cols-6">
+              <div className="rounded border border-outline-variant bg-surface-low px-2.5 py-2">
+                <div className="text-[10px] text-on-surface-variant">Rank-1 (148Q)</div>
+                <div className="font-semibold text-primary">{pct(rm?.rank1)}</div>
+              </div>
+              <div className="rounded border border-outline-variant bg-surface-low px-2.5 py-2">
+                <div className="text-[10px] text-on-surface-variant">Rank-5</div>
+                <div className="font-semibold text-on-surface">{pct(rm?.rank5)}</div>
+              </div>
+              <div className="rounded border border-outline-variant bg-surface-low px-2.5 py-2">
+                <div className="text-[10px] text-on-surface-variant">Rank-10</div>
+                <div className="font-semibold text-on-surface">{pct(rm?.rank10)}</div>
+              </div>
+              <div className="rounded border border-outline-variant bg-surface-low px-2.5 py-2">
+                <div className="text-[10px] text-on-surface-variant">mAP (725G)</div>
+                <div className="font-semibold text-primary">{pct(rm?.mAP)}</div>
+              </div>
+              <div className="rounded border border-outline-variant bg-surface-low px-2.5 py-2">
+                <div className="text-[10px] text-on-surface-variant">ROC / PR AUC</div>
+                <div className="font-semibold text-on-surface">
+                  {report.test_metrics.roc_auc?.toFixed(3) ?? "—"} / {report.test_metrics.pr_auc?.toFixed(3) ?? "—"}
+                </div>
+              </div>
+              <div className="rounded border border-outline-variant bg-surface-low px-2.5 py-2">
+                <div className="text-[10px] text-on-surface-variant">CE Loss</div>
+                <div className="font-semibold text-on-surface">
+                  {report.test_metrics.loss !== undefined ? report.test_metrics.loss.toFixed(4) : "—"}
+                </div>
+              </div>
+            </div>
           </div>
 
-          <div className="flex flex-col justify-between rounded border border-outline-variant bg-surface-low p-4 lg:col-span-5">
-            <span className="font-mono text-xs font-semibold text-on-surface">
-              TEST CONFUSION MATRIX (UNSEEN IDs · N={tm.samples.toLocaleString()})
-            </span>
+          <div className="flex flex-col justify-between rounded border border-outline-variant bg-surface-low p-4 lg:col-span-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-mono text-[11px] font-semibold text-on-surface">
+                CONFUSION MATRIX · N={activeCm.data.samples.toLocaleString()}
+              </span>
+              <div className="inline-flex rounded border border-outline-variant bg-surface-lowest p-0.5 font-mono text-[10px]">
+                {[
+                  { id: "video", label: "Video" },
+                  { id: "photo", label: "Photo" },
+                  ...(baseM ? [{ id: "baseline", label: "Base 0.50" }] : []),
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setCmView(opt.id as "video" | "photo" | "baseline")}
+                    className={`cursor-pointer rounded-sm px-1.5 py-0.5 ${
+                      cmView === opt.id
+                        ? "bg-primary text-on-primary"
+                        : "text-on-surface-variant hover:text-on-surface"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <p className="mt-1 font-mono text-[10px] text-on-surface-variant">{activeCm.label}</p>
             <div className="my-2 grid grid-cols-2 gap-2 font-mono text-xs tabular-nums">
               <div className="rounded border border-outline-variant bg-surface-lowest p-2.5">
                 <div className="text-[11px] text-on-surface-variant">True Negatives (TN)</div>
-                <div className="text-base font-semibold text-on-surface">{tm.tn.toLocaleString()}</div>
+                <div className="text-base font-semibold text-on-surface">{activeCm.data.tn.toLocaleString()}</div>
               </div>
               <div className="rounded border border-outline-variant bg-surface-lowest p-2.5">
                 <div className="text-[11px] text-on-surface-variant">False Positives (FP)</div>
-                <div className="text-base font-semibold text-error">{tm.fp.toLocaleString()}</div>
+                <div className="text-base font-semibold text-error">{activeCm.data.fp.toLocaleString()}</div>
               </div>
               <div className="rounded border border-outline-variant bg-surface-lowest p-2.5">
                 <div className="text-[11px] text-on-surface-variant">False Negatives (FN)</div>
-                <div className="text-base font-semibold text-error">{tm.fn.toLocaleString()}</div>
+                <div className="text-base font-semibold text-error">{activeCm.data.fn.toLocaleString()}</div>
               </div>
               <div className="rounded border border-outline-variant bg-surface-lowest p-2.5">
                 <div className="text-[11px] text-on-surface-variant">True Positives (TP)</div>
-                <div className="text-base font-semibold text-success">{tm.tp.toLocaleString()}</div>
+                <div className="text-base font-semibold text-success">{activeCm.data.tp.toLocaleString()}</div>
               </div>
             </div>
             <p className="font-mono text-[11px] text-on-surface-variant">
-              Best Val Accuracy: {pct(report.best_val_accuracy)} · Train Pairs: {report.splits.train.pairs.toLocaleString()}
+              Best Val Acc (0.50): {pct(report.best_val_accuracy)} · Train Pairs: {report.splits.train.pairs.toLocaleString()}
             </p>
           </div>
         </div>

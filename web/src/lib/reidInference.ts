@@ -768,33 +768,53 @@ function detectMotionPersonCrops(
   });
 }
 
+export type VideoMatchTier = "CONFIRMED" | "POTENTIAL" | "NO_MATCH";
+
+export function classifyVideoMatch(
+  m: Pick<VideoScanMatch, "probSame" | "bodyCosine" | "faceVerified">,
+  threshold = CALIBRATED_VIDEO_THRESHOLD
+): VideoMatchTier {
+  const passesCos =
+    Boolean(m.faceVerified) ||
+    m.bodyCosine === undefined ||
+    m.bodyCosine >= CALIBRATED_VIDEO_COSINE;
+  if (m.faceVerified && m.probSame >= threshold) {
+    return "CONFIRMED";
+  }
+  if (m.probSame >= threshold && passesCos) {
+    return "POTENTIAL";
+  }
+  return "NO_MATCH";
+}
+
 export function groupVideoTracklets(
   timeline: VideoScanMatch[],
   potentialThr = CALIBRATED_VIDEO_THRESHOLD,
   maxGapSec = 3.0
 ): VideoTrackletEvent[] {
   const hits = timeline
-    .filter((m) => m.probSame >= potentialThr && m.status !== "NO_MATCH")
-    .sort((a, b) => a.timeSec - b.timeSec);
+    .map((m) => ({ match: m, tier: classifyVideoMatch(m, potentialThr) }))
+    .filter((x) => x.tier !== "NO_MATCH")
+    .sort((a, b) => a.match.timeSec - b.match.timeSec);
   if (hits.length === 0) return [];
 
   const events: VideoTrackletEvent[] = [];
   let cur: VideoTrackletEvent = {
-    startSec: hits[0].timeSec,
-    endSec: hits[0].timeSec,
-    peakSec: hits[0].timeSec,
-    peakProb: hits[0].probSame,
+    startSec: hits[0].match.timeSec,
+    endSec: hits[0].match.timeSec,
+    peakSec: hits[0].match.timeSec,
+    peakProb: hits[0].match.probSame,
     frameCount: 1,
-    status: hits[0].status === "CONFIRMED" ? "CONFIRMED" : "POTENTIAL",
-    cropLabel: hits[0].cropLabel,
+    status: hits[0].tier === "CONFIRMED" ? "CONFIRMED" : "POTENTIAL",
+    cropLabel: hits[0].match.cropLabel,
   };
 
   for (let i = 1; i < hits.length; i++) {
-    const h = hits[i];
+    const { match: h, tier } = hits[i];
     if (h.timeSec - cur.endSec <= maxGapSec) {
       cur.endSec = h.timeSec;
       cur.frameCount += 1;
-      if (h.status === "CONFIRMED") cur.status = "CONFIRMED";
+      if (tier === "CONFIRMED") cur.status = "CONFIRMED";
       if (h.probSame > cur.peakProb) {
         cur.peakProb = h.probSame;
         cur.peakSec = h.timeSec;
@@ -808,7 +828,7 @@ export function groupVideoTracklets(
         peakSec: h.timeSec,
         peakProb: h.probSame,
         frameCount: 1,
-        status: h.status === "CONFIRMED" ? "CONFIRMED" : "POTENTIAL",
+        status: tier === "CONFIRMED" ? "CONFIRMED" : "POTENTIAL",
         cropLabel: h.cropLabel,
       };
     }
