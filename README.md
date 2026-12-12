@@ -1,34 +1,54 @@
-# Abdullah Re-ID — Person Re-Identification Web & Free Mobile App
+# Abdullah Re-ID — Deep Learning Person Re-Identification System
 
-- **Live Web & Mobile App (Vercel — `abdullah`):** https://abdullah-mu-nine.vercel.app
+- **Live Web & PWA App (Vercel):** https://abdullah-mu-nine.vercel.app
 - **GitHub Repository:** https://github.com/MuhammadAbdullah70178208/AI-product-person-re-identification
-- **Beginner Guide & Report PDF:** [Abdullah_ReID.pdf](./Abdullah_ReID.pdf)
+- **Technical Report PDF:** [Abdullah_ReID.pdf](./Abdullah_ReID.pdf)
 
-Slim, zero-server-cost PyTorch + FP32 ONNX + Next.js Progressive Web App (PWA) built on **MobileNetV3-Small + 5-Strip Horizontal Part Embeddings** (paired with the CVPR 2015 Cross-Input Neighborhood Differences baseline) trained on **CUHK03** (`images_labeled` + `images_detected`).
+End-to-end PyTorch + OpenCV + ONNX Person Re-Identification system combining:
+1. **CVPR 2015 Baseline (`AhmedReIDNet`, `2,308,147` params):** Tied convolutions, Cross-Input Neighborhood Differences (`5×5` blocks), Patch Summary layers (`L, L'`), Across-Patch features (`M, M'`), FC-500, binary Softmax, SGD with momentum (`0.9`), and hard negative mining (`ml/train.py`).
+2. **Production Embedding & Metric Engine (`MobileNetV3ReIDNet`, `1,188,002` params):** ImageNet-1K MobileNetV3-Small backbone + Global (`256-d`) + 5 horizontal body strips (`64-d × 5`) concatenated into a `576-d` L2-normalized embedding with a calibrated pairwise metric head (`ml/train_accurate_reid.py`), exported to split FP32 ONNX models (`reid_encoder.onnx` + `reid_pair_head.onnx`) alongside SCRFD-500M and EdgeFace-XXS for fast on-device WebAssembly inference.
 
-## Features
-- **Compare Photos / Video Frames:** Compare two photos (Gallery or Camera) or grab frames from uploaded videos, with `Full / Center / Left / Right` crop presets and live `60×160` network input preview.
-- **Search Person in Video:** Upload any `.mp4 / .webm / .mov` video (or try the built-in 4s synthetic demo video) to scan the timeline with **Smart Multi-Crop** (`Left / Center / Right / Full`) and jump directly to matching timestamps.
-- **Monitoring & Model Card:** Explicit confidence bands and error recovery, `/api/health` + `/api/telemetry` feedback stats, live PSI drift & Model Card tab, and GitHub Actions CI (`.github/workflows/ci.yml`).
-- **4.59 MB FP32 ONNX Model:** `1,188,002`-parameter `MobileNetV3ReIDNet` ONNX model (`96.32%` precision, `92.30%` accuracy, `91.95%` F1 on `8,440` unseen test pairs) paired with strict on-device SCRFD-500M + EdgeFace-XXS (`112×112`) running 100% locally in WebAssembly.
+## Dataset Preparation (CUHK03)
+- Place CUHK03 dataset files locally (kept outside Git/Vercel deployment):
+  - `archive/pairs.csv` (`85,820` camera pairs)
+  - `archive/archive/images_labeled/*.png` (`14,096` cropped pedestrian images, resized cleanly to `60×160×3` RGB)
+  - `archive/archive/images_detected/*.png` (`14,097` detector-cropped images)
+- `ml/dataset.py` enforces **identity-disjoint splits** (`80%` train = `1,173` IDs / `10%` val = `146` IDs / `10%` test = `148` IDs) with `0` person-ID overlap across splits and balanced cross-camera Query/Gallery subsets.
 
-## Minimal Project Structure
-- `ml/model.py` — `MobileNetV3ReIDNet` (`1,188,002` inference params, ImageNet-1K + 5-strip part embeddings) & `AhmedReIDNet` (`2,308,147`-param CVPR 2015 baseline).
-- `ml/dataset.py` — Strictly identity-disjoint CUHK03 split + `60×160` preprocessing.
-- `ml/train_accurate_reid.py` — PK-batch Triplet + Cosine ID + Pairwise BCE training & FP32 ONNX export (`ml/train.py` for the CVPR 2015 baseline).
-- `ml/generate_report_pdf.py` — Builds `Abdullah_ReID.pdf`.
-- `web/` — Static Next.js PWA (`output: "export"`, `onnxruntime-web/wasm`).
+## Project Structure
+- `ml/model.py` — `AhmedReIDNet` (CVPR 2015) and `MobileNetV3ReIDNet`.
+- `ml/dataset.py` — Identity-disjoint CUHK03 loader, cross-camera Query/Gallery builder, translation/flip augmentation.
+- `ml/evaluate.py` — Classification metrics (Accuracy, Precision, Recall, F1), Cross-View CMC Rank-1/Rank-5/Rank-10 & mAP, plus persistent training/confusion matrix PNG charts.
+- `ml/train.py` — Faithful CVPR 2015 `AhmedReIDNet` training with SGD/AdamW, Hard Negative Mining, checkpoint saving & `--resume`.
+- `ml/train_accurate_reid.py` — Production `MobileNetV3ReIDNet` PK-batch + Batch-Hard Triplet + Pairwise calibration + checkpoint/resume + ONNX export.
+- `ml/export_split_reid.py` — Exports `web/public/models/reid_encoder.onnx` & `reid_pair_head.onnx`.
+- `ml/video_search.py` — OpenCV video reader (`cv2.VideoCapture`), configurable interval sampling, MOG2 pedestrian segmentation + NMS, `60×160` preprocessing, ONNX embedding search, configurable threshold (`POTENTIAL_MATCH` vs `CONFIRMED_MATCH`), and frame export.
+- `ml/generate_report_pdf.py` — Generates `Abdullah_ReID.pdf` from evaluated `ml/artifacts/training_report.json`.
+- `web/` — Static Next.js PWA (`output: "export"`, `onnxruntime-web/wasm`) with Cross-View Pair Comparison, Top-K Gallery Ranking, Image-to-Video Person Search (configurable threshold slider & original frame viewer), Live Camera capture, PDF report export, and real unseen Evaluation Dashboard.
 
-## Quick Commands
+## Verified Commands
+
 ```bash
-# Train full CUHK03 MobileNetV3-Part5 model & export FP32 ONNX
+# 1. Install Python dependencies
+pip install -r ml/requirements.txt
+
+# 2. Evaluate trained checkpoint on unseen identities (Rank-1, mAP, Confusion Matrix & charts)
+python ml/evaluate.py --ckpt ml/artifacts/best_mobilenet_reid.pt
+
+# 3. Train CVPR 2015 AhmedReIDNet (supports --resume and saves best/last checkpoints)
+python ml/train.py --epochs 8 --optimizer sgd --lr 0.01 --momentum 0.9
+
+# 4. Train / resume production MobileNetV3ReIDNet
 python ml/train_accurate_reid.py --epochs 12
 
-# Build & run web app locally
-cd web
-npm install
-npm run build
+# 5. OpenCV Image-to-Video Person Search on local MP4
+python ml/video_search.py --video test_samples/videos/many-people-walking.mp4 --query test_samples/photos/target_teal_jacket_in_video.jpg --interval-sec 1.0 --threshold 0.50 --confirm-threshold 0.78
+
+# 6. Lint, build & run web application
+npm --prefix web run lint
+npm --prefix web run build
 ```
 
-## Free Mobile App Install ($0)
-Open https://abdullah-mu-nine.vercel.app on **Android (Chrome → Add to Home screen)** or **iPhone (Safari → Share → Add to Home Screen)**. Cached offline by `public/sw.js`.
+## Measured Unseen Test Results (`MobileNetV3ReIDNet`, `N = 8,440` unseen CUHK03 pairs)
+- **Test Accuracy:** `92.30%` · **Precision:** `96.32%` · **Recall:** `87.96%` · **F1-Score:** `91.95%`
+- **Cross-View Retrieval (`148` unseen Query IDs / `725` Gallery images):** **Rank-1:** `50.68%` · **Rank-5:** `75.00%` · **Rank-10:** `85.81%` · **mAP:** `49.59%`

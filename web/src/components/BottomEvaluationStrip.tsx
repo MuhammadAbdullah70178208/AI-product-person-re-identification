@@ -1,10 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
-  BODY_PART_ABLATION,
-  CMC_METHODS,
-  RISK_REGISTER_ROWS,
+  FALLBACK_EVALUATION_REPORT,
+  type EvaluationReportData,
 } from "@/data/reidArchitecture";
 
 interface MonitorStats {
@@ -19,206 +18,198 @@ interface BottomEvaluationStripProps {
 }
 
 export default function BottomEvaluationStrip({ monitorStats }: BottomEvaluationStripProps) {
-  const [leftView, setLeftView] = useState<"cmc" | "governance">("cmc");
+  const [tab, setTab] = useState<"metrics" | "charts" | "status">("metrics");
+  const [report, setReport] = useState<EvaluationReportData>(FALLBACK_EVALUATION_REPORT);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/evaluation/evaluation_report.json")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: EvaluationReportData | null) => {
+        if (active && data?.test_metrics) setReport(data);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const tm = report.test_metrics;
+  const rm = report.retrieval_metrics;
+  const pct = (v: number | undefined) => (v !== undefined ? `${(v * 100).toFixed(2)}%` : "—");
 
   return (
     <section
-      aria-label="Benchmark and body-part ablation"
-      className="grid grid-cols-1 items-stretch gap-6 lg:grid-cols-12"
+      aria-label="Model evaluation dashboard"
+      className="flex flex-col gap-4 rounded border border-outline-variant bg-surface-lowest p-5 sm:p-6"
     >
-      {/* Left 7 cols: CMC Benchmark Comparison & Model Governance */}
-      <div className="lg:col-span-7">
-        <article className="flex h-full flex-col gap-4 rounded border border-outline-variant bg-surface-lowest p-5 sm:p-6">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="font-headline text-xl font-semibold text-on-surface">
-              {leftView === "cmc"
-                ? "CMC Rank-1 Identification Rates"
-                : "Model Card, Telemetry & Risk Register"}
-            </h2>
-            <div
-              role="tablist"
-              aria-label="Evaluation details"
-              className="inline-flex items-center gap-1 rounded border border-outline-variant bg-surface-low p-0.5"
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-outline-variant pb-3">
+        <div>
+          <h2 className="font-headline text-xl font-semibold text-on-surface">
+            Unseen Identity Evaluation &amp; Model Status
+          </h2>
+          <p className="font-mono text-xs text-on-surface-variant">
+            {report.architecture} · {report.parameters.toLocaleString()} params · Split: 1,173 train / 146 val / 148 test IDs
+          </p>
+        </div>
+
+        <div
+          role="tablist"
+          aria-label="Evaluation views"
+          className="inline-flex items-center gap-1 rounded border border-outline-variant bg-surface-low p-1"
+        >
+          {[
+            { id: "metrics", label: "Metrics & Retrieval" },
+            { id: "charts", label: "Training Graphs" },
+            { id: "status", label: "Model & Telemetry" },
+          ].map((item) => {
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setTab(item.id as "metrics" | "charts" | "status")}
+                className={`cursor-pointer rounded-sm px-2.5 py-1 font-mono text-xs transition-colors duration-100 ${
+                  active
+                    ? "bg-primary text-on-primary"
+                    : "text-on-surface-variant hover:text-on-surface"
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {tab === "metrics" && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          <div className="overflow-x-auto rounded border border-outline-variant lg:col-span-7">
+            <table className="w-full border-collapse text-left text-xs">
+              <thead className="border-b border-outline-variant bg-surface-low">
+                <tr>
+                  <th className="px-3 py-2 font-semibold text-on-surface">Pairwise Test Metric</th>
+                  <th className="px-3 py-2 text-right font-semibold text-on-surface">Score</th>
+                  <th className="px-3 py-2 font-semibold text-on-surface">Retrieval Metric (148 Queries / 725 Gallery)</th>
+                  <th className="px-3 py-2 text-right font-semibold text-on-surface">Score</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-outline-variant font-mono tabular-nums">
+                <tr>
+                  <td className="px-3 py-2 text-on-surface">Test Accuracy (N={tm.samples.toLocaleString()})</td>
+                  <td className="px-3 py-2 text-right font-semibold text-primary">{pct(tm.accuracy)}</td>
+                  <td className="px-3 py-2 text-on-surface">Rank-1 Identification</td>
+                  <td className="px-3 py-2 text-right font-semibold text-primary">{pct(rm?.rank1)}</td>
+                </tr>
+                <tr>
+                  <td className="px-3 py-2 text-on-surface">Precision</td>
+                  <td className="px-3 py-2 text-right font-semibold text-success">{pct(tm.precision)}</td>
+                  <td className="px-3 py-2 text-on-surface">Rank-5 Identification</td>
+                  <td className="px-3 py-2 text-right text-on-surface">{pct(rm?.rank5)}</td>
+                </tr>
+                <tr>
+                  <td className="px-3 py-2 text-on-surface">Recall</td>
+                  <td className="px-3 py-2 text-right text-on-surface">{pct(tm.recall)}</td>
+                  <td className="px-3 py-2 text-on-surface">Rank-10 Identification</td>
+                  <td className="px-3 py-2 text-right text-on-surface">{pct(rm?.rank10)}</td>
+                </tr>
+                <tr>
+                  <td className="px-3 py-2 text-on-surface">F1-Score / Cross-Entropy Loss</td>
+                  <td className="px-3 py-2 text-right text-on-surface">
+                    {pct(tm.f1)} / {tm.loss.toFixed(4)}
+                  </td>
+                  <td className="px-3 py-2 text-on-surface">Mean Average Precision (mAP)</td>
+                  <td className="px-3 py-2 text-right font-semibold text-primary">{pct(rm?.mAP)}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div className="flex flex-col justify-between rounded border border-outline-variant bg-surface-low p-4 lg:col-span-5">
+            <span className="font-mono text-xs font-semibold text-on-surface">
+              TEST CONFUSION MATRIX (UNSEEN IDs · N={tm.samples.toLocaleString()})
+            </span>
+            <div className="my-2 grid grid-cols-2 gap-2 font-mono text-xs tabular-nums">
+              <div className="rounded border border-outline-variant bg-surface-lowest p-2.5">
+                <div className="text-[11px] text-on-surface-variant">True Negatives (TN)</div>
+                <div className="text-base font-semibold text-on-surface">{tm.tn.toLocaleString()}</div>
+              </div>
+              <div className="rounded border border-outline-variant bg-surface-lowest p-2.5">
+                <div className="text-[11px] text-on-surface-variant">False Positives (FP)</div>
+                <div className="text-base font-semibold text-error">{tm.fp.toLocaleString()}</div>
+              </div>
+              <div className="rounded border border-outline-variant bg-surface-lowest p-2.5">
+                <div className="text-[11px] text-on-surface-variant">False Negatives (FN)</div>
+                <div className="text-base font-semibold text-error">{tm.fn.toLocaleString()}</div>
+              </div>
+              <div className="rounded border border-outline-variant bg-surface-lowest p-2.5">
+                <div className="text-[11px] text-on-surface-variant">True Positives (TP)</div>
+                <div className="text-base font-semibold text-success">{tm.tp.toLocaleString()}</div>
+              </div>
+            </div>
+            <p className="font-mono text-[11px] text-on-surface-variant">
+              Best Val Accuracy: {pct(report.best_val_accuracy)} · Train Pairs: {report.splits.train.pairs.toLocaleString()}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {tab === "charts" && (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          {[
+            { src: "/evaluation/loss_curve.png", title: "Training vs. Validation Loss" },
+            { src: "/evaluation/accuracy_curve.png", title: "Accuracy & F1 Progression" },
+            { src: "/evaluation/confusion_matrix.png", title: "Unseen Test Confusion Matrix" },
+          ].map((chart) => (
+            <figure
+              key={chart.src}
+              className="flex flex-col gap-2 rounded border border-outline-variant bg-surface-low p-3"
             >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={leftView === "cmc"}
-                onClick={() => setLeftView("cmc")}
-                className={`cursor-pointer rounded-sm px-2.5 py-1 font-mono text-xs transition-colors duration-100 ${
-                  leftView === "cmc"
-                    ? "bg-primary text-on-primary"
-                    : "text-on-surface-variant hover:text-on-surface"
-                }`}
-              >
-                CMC Table
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={leftView === "governance"}
-                onClick={() => setLeftView("governance")}
-                className={`cursor-pointer rounded-sm px-2.5 py-1 font-mono text-xs transition-colors duration-100 ${
-                  leftView === "governance"
-                    ? "bg-primary text-on-primary"
-                    : "text-on-surface-variant hover:text-on-surface"
-                }`}
-              >
-                Telemetry &amp; Risks
-              </button>
+              <img
+                src={chart.src}
+                alt={chart.title}
+                className="w-full rounded-sm border border-outline-variant bg-white object-contain"
+              />
+              <figcaption className="font-mono text-xs text-on-surface-variant">
+                {chart.title}
+              </figcaption>
+            </figure>
+          ))}
+        </div>
+      )}
+
+      {tab === "status" && (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="rounded border border-outline-variant bg-surface-low p-3">
+            <div className="font-mono text-[11px] text-on-surface-variant">SESSION QUERIES</div>
+            <div className="mt-1 font-mono text-base font-semibold text-on-surface tabular-nums">
+              {monitorStats.total}
             </div>
           </div>
-
-          {leftView === "cmc" ? (
-            <>
-              <div className="w-full overflow-x-auto rounded border border-outline-variant bg-surface-lowest">
-                <table className="w-full border-collapse text-left">
-                  <thead className="border-b border-outline-variant bg-surface-low">
-                    <tr>
-                      <th scope="col" className="px-4 py-2.5 text-sm font-semibold text-on-surface">
-                        Method
-                      </th>
-                      <th
-                        scope="col"
-                        className="px-4 py-2.5 text-right text-sm font-semibold text-on-surface"
-                      >
-                        CUHK03
-                      </th>
-                      <th
-                        scope="col"
-                        className="px-4 py-2.5 text-right text-sm font-semibold text-on-surface"
-                      >
-                        CUHK01 (100)
-                      </th>
-                      <th
-                        scope="col"
-                        className="px-4 py-2.5 text-right text-sm font-semibold text-on-surface"
-                      >
-                        VIPeR
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-outline-variant">
-                    {CMC_METHODS.map((row) => (
-                      <tr key={row.method} className={row.highlight ? "bg-surface-low" : undefined}>
-                        <td
-                          className={`px-4 py-2.5 text-sm ${
-                            row.highlight ? "font-semibold text-primary" : "text-on-surface"
-                          }`}
-                        >
-                          {row.method}
-                        </td>
-                        <td
-                          className={`px-4 py-2.5 text-right font-mono text-xs tabular-nums ${
-                            row.highlight ? "text-primary" : "text-on-surface-variant"
-                          }`}
-                        >
-                          {row.cuhk03}
-                        </td>
-                        <td
-                          className={`px-4 py-2.5 text-right font-mono text-xs tabular-nums ${
-                            row.highlight ? "text-primary" : "text-on-surface-variant"
-                          }`}
-                        >
-                          {row.cuhk01}
-                        </td>
-                        <td
-                          className={`px-4 py-2.5 text-right font-mono text-xs tabular-nums ${
-                            row.highlight ? "text-primary" : "text-on-surface-variant"
-                          }`}
-                        >
-                          {row.viper}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <p className="font-mono text-xs text-on-surface-variant">
-                Browser FP32 ONNX Verification (N=8,440 unseen CUHK03 pairs): 92.30% Accuracy · 91.95% F1 · 96.32% Precision.
-              </p>
-            </>
-          ) : (
-            <div className="flex flex-col gap-3">
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                <div className="rounded border border-outline-variant bg-surface-low p-2.5">
-                  <div className="font-mono text-[11px] text-on-surface-variant">TOTAL RUNS</div>
-                  <div className="mt-0.5 font-mono text-base font-semibold text-on-surface tabular-nums">
-                    {monitorStats.total}
-                  </div>
-                </div>
-                <div className="rounded border border-outline-variant bg-surface-low p-2.5">
-                  <div className="font-mono text-[11px] text-on-surface-variant">SAME RATE</div>
-                  <div className="mt-0.5 font-mono text-base font-semibold text-on-surface tabular-nums">
-                    {monitorStats.sameRate !== null
-                      ? `${(monitorStats.sameRate * 100).toFixed(1)}%`
-                      : "—"}
-                  </div>
-                </div>
-                <div className="rounded border border-outline-variant bg-surface-low p-2.5">
-                  <div className="font-mono text-[11px] text-on-surface-variant">MEAN LATENCY</div>
-                  <div className="mt-0.5 font-mono text-base font-semibold text-on-surface tabular-nums">
-                    {monitorStats.avgMs !== null ? `${monitorStats.avgMs} ms` : "—"}
-                  </div>
-                </div>
-                <div className="rounded border border-outline-variant bg-surface-low p-2.5">
-                  <div className="font-mono text-[11px] text-on-surface-variant">PSI DRIFT</div>
-                  <div className="mt-0.5 font-mono text-xs font-semibold text-primary tabular-nums">
-                    {monitorStats.psiInfo.psi} · {monitorStats.psiInfo.status}
-                  </div>
-                </div>
-              </div>
-
-              <div className="overflow-x-auto rounded border border-outline-variant">
-                <table className="w-full border-collapse text-left text-xs">
-                  <thead className="border-b border-outline-variant bg-surface-low">
-                    <tr>
-                      <th className="px-3 py-2 font-semibold text-on-surface">Risk</th>
-                      <th className="px-3 py-2 font-semibold text-on-surface">Concern</th>
-                      <th className="px-3 py-2 font-semibold text-on-surface">Mitigation</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-outline-variant text-on-surface-variant">
-                    {RISK_REGISTER_ROWS.map((r) => (
-                      <tr key={r.risk}>
-                        <td className="px-3 py-1.5 font-medium text-on-surface">{r.risk}</td>
-                        <td className="px-3 py-1.5">{r.concern}</td>
-                        <td className="px-3 py-1.5">{r.mitigation}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+          <div className="rounded border border-outline-variant bg-surface-low p-3">
+            <div className="font-mono text-[11px] text-on-surface-variant">SAME-ID RATE</div>
+            <div className="mt-1 font-mono text-base font-semibold text-on-surface tabular-nums">
+              {monitorStats.sameRate !== null
+                ? `${(monitorStats.sameRate * 100).toFixed(1)}%`
+                : "—"}
             </div>
-          )}
-        </article>
-      </div>
-
-      {/* Right 5 cols: Body-Part Contribution Ablation */}
-      <div className="lg:col-span-5">
-        <article className="flex h-full flex-col gap-4 rounded border border-outline-variant bg-surface-lowest p-5 sm:p-6">
-          <div className="flex items-center justify-between">
-            <h2 className="font-headline text-xl font-semibold text-on-surface">
-              Body-Part Ablation
-            </h2>
-            <span className="font-mono text-xs text-on-surface-variant">CUHK03 Labeled</span>
           </div>
-
-          <div className="flex flex-col gap-3">
-            {BODY_PART_ABLATION.map((part) => (
-              <div key={part.label} className="flex flex-col gap-1">
-                <div className="flex justify-between font-mono text-xs">
-                  <span className="text-on-surface">{part.label}</span>
-                  <span className="text-primary tabular-nums">{part.pct}</span>
-                </div>
-                <div className="h-2 w-full overflow-hidden rounded-sm bg-surface-high">
-                  <div className={`h-full ${part.barClass}`} style={{ width: part.width }} />
-                </div>
-              </div>
-            ))}
+          <div className="rounded border border-outline-variant bg-surface-low p-3">
+            <div className="font-mono text-[11px] text-on-surface-variant">MEAN LATENCY</div>
+            <div className="mt-1 font-mono text-base font-semibold text-on-surface tabular-nums">
+              {monitorStats.avgMs !== null ? `${monitorStats.avgMs} ms` : "—"}
+            </div>
           </div>
-        </article>
-      </div>
+          <div className="rounded border border-outline-variant bg-surface-low p-3">
+            <div className="font-mono text-[11px] text-on-surface-variant">SCORE DRIFT (PSI)</div>
+            <div className="mt-1 font-mono text-xs font-semibold text-primary tabular-nums">
+              {monitorStats.psiInfo.psi} · {monitorStats.psiInfo.status}
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

@@ -7,14 +7,13 @@ import {
   type EvalDataset,
   type HistoryEntry,
   type MediaSlot,
+  REAL_GALLERY_PROBES,
+  REAL_SAMPLE_PAIRS,
 } from "@/data/reidArchitecture";
 import { downloadPhotoComparisonPdf, downloadVideoScanPdf } from "@/lib/pdfReport";
 import {
   CROP_PRESETS,
   type CropPreset,
-  createSyntheticDemoVideo,
-  createSyntheticGalleryProbes,
-  createSyntheticTestPair,
   extractPreprocessedTensor,
   extractPrimaryFaceEmbedding,
   getReIDSession,
@@ -29,7 +28,6 @@ import DatasetMetricsStrip from "./DatasetMetricsStrip";
 import ImagePairUploader from "./ImagePairUploader";
 import LiveCameraModal from "./LiveCameraModal";
 import NeighborhoodDiffGrid from "./NeighborhoodDiffGrid";
-import PipelineScrubber from "./PipelineScrubber";
 import RankedGalleryPanel, { type GalleryCandidateItem } from "./RankedGalleryPanel";
 import SimilarityScoreCard from "./SimilarityScoreCard";
 import TopUtilityBar from "./TopUtilityBar";
@@ -67,12 +65,13 @@ export default function ReIDStudio() {
   const targetVideoRef = useRef<HTMLVideoElement | null>(null);
   const [searchVideoUrl, setSearchVideoUrl] = useState<string | null>(null);
   const [stepSec, setStepSec] = useState<number>(1);
+  const [matchThreshold, setMatchThreshold] = useState<number>(0.5);
   const [smartMultiCrop, setSmartMultiCrop] = useState<boolean>(true);
   const [scanning, setScanning] = useState<boolean>(false);
   const [scanProgress, setScanProgress] = useState<{ done: number; total: number } | null>(null);
   const [videoDuration, setVideoDuration] = useState<number>(0);
+  const [videoScanNote, setVideoScanNote] = useState<string | null>(null);
   const [timeline, setTimeline] = useState<VideoScanMatch[]>([]);
-  const [demoLoading, setDemoLoading] = useState<boolean>(false);
   const searchVideoRef = useRef<HTMLVideoElement | null>(null);
   const scanAbortRef = useRef<AbortController | null>(null);
 
@@ -199,7 +198,7 @@ export default function ReIDStudio() {
 
     let cancelled = false;
     (async () => {
-      const probes = createSyntheticGalleryProbes();
+      const probes = REAL_GALLERY_PROBES;
       const [queryPre, ...candPres] = await Promise.all([
         preprocessImageSource(probes.queryUrl, CROP_PRESETS.full),
         ...probes.candidates.map((c) => preprocessImageSource(c.imageUrl, CROP_PRESETS.full)),
@@ -226,7 +225,7 @@ export default function ReIDStudio() {
         tensorData: queryPre.tensorData,
         faceEmb: queryPre.faceEmb ?? null,
         capturedTimeSec: null,
-        label: "ID #0412",
+        label: probes.queryLabel,
       });
       setSlotB({
         kind: "image",
@@ -497,10 +496,10 @@ export default function ReIDStudio() {
   const loadSampleCompare = async (kind: "same" | "different") => {
     setErrorMsg(null);
     setResult(null);
-    const pair = createSyntheticTestPair(kind);
+    const pair = REAL_SAMPLE_PAIRS[kind];
     await Promise.all([
-      updateSlotImage(pair.viewA, "full", setSlotA, "Probe · Cam A"),
-      updateSlotImage(pair.viewB, "full", setSlotB, "Candidate · Cam B"),
+      updateSlotImage(pair.urlA, "full", setSlotA, pair.labelA),
+      updateSlotImage(pair.urlB, "full", setSlotB, pair.labelB),
     ]);
   };
 
@@ -602,19 +601,28 @@ export default function ReIDStudio() {
     }
   };
 
-  const loadDemoVideo = async () => {
-    setDemoLoading(true);
+  const handleSelectSearchVideoFile = (file: File | undefined) => {
+    if (!file) return;
     setErrorMsg(null);
     setTimeline([]);
-    try {
-      const { targetImageUrl, videoUrl } = await createSyntheticDemoVideo();
-      await updateSlotImage(targetImageUrl, "full", setTargetSlot, "Target Person");
-      setSearchVideoUrl(videoUrl);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Could not generate demo video");
-    } finally {
-      setDemoLoading(false);
+    setVideoDuration(0);
+    setVideoScanNote(null);
+
+    const maxBytes = 250 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      setErrorMsg("Video exceeds 250 MB browser memory limit. Trim or compress the clip before scanning.");
+      return;
     }
+    const validMime =
+      file.type.startsWith("video/") || /\.(mp4|webm|mov|m4v)$/i.test(file.name);
+    if (!validMime) {
+      setErrorMsg("Unsupported video format. Upload an MP4 (H.264), WebM, or MOV file.");
+      return;
+    }
+    if (searchVideoUrl && searchVideoUrl.startsWith("blob:")) {
+      URL.revokeObjectURL(searchVideoUrl);
+    }
+    setSearchVideoUrl(URL.createObjectURL(file));
   };
 
   const startVideoScan = async () => {
@@ -624,6 +632,7 @@ export default function ReIDStudio() {
     }
     setScanning(true);
     setErrorMsg(null);
+    setVideoScanNote(null);
     setTimeline([]);
     setScanProgress({ done: 0, total: 1 });
 
@@ -645,6 +654,15 @@ export default function ReIDStudio() {
       setModelState("ready");
       setVideoDuration(out.duration);
       setTimeline(out.timeline);
+      if (out.capped) {
+        setVideoScanNote(
+          `Clip duration ${out.duration.toFixed(1)}s exceeded sample cap: auto-sampled ${out.timeline.length} frames every ${out.effectiveStepSec}s.`
+        );
+      } else {
+        setVideoScanNote(
+          `Sampled ${out.timeline.length} frames across ${out.duration.toFixed(1)}s at ${out.effectiveStepSec}s interval.`
+        );
+      }
       if (out.timeline.length > 0) {
         const bestProb = Math.max(...out.timeline.map((m) => m.probSame));
         await logPrediction("video_scan", bestProb, performance.now() - tStart);
@@ -814,12 +832,13 @@ export default function ReIDStudio() {
           searchVideoRef={searchVideoRef}
           searchVideoUrl={searchVideoUrl}
           stepSec={stepSec}
+          matchThreshold={matchThreshold}
           smartMultiCrop={smartMultiCrop}
           scanning={scanning}
           scanProgress={scanProgress}
           videoDuration={videoDuration}
+          videoScanNote={videoScanNote}
           timeline={timeline}
-          demoLoading={demoLoading}
           pdfBusy={pdfBusy}
           modelReady={modelState === "ready"}
           onSelectTargetFile={(f) => handleMediaFile(f, "target")}
@@ -830,13 +849,10 @@ export default function ReIDStudio() {
           onGrabTargetFrame={() =>
             captureVideoSlotFrame(targetSlot, setTargetSlot, targetVideoRef.current)
           }
-          onSelectSearchVideo={(url) => {
-            setTimeline([]);
-            setSearchVideoUrl(url);
-          }}
+          onSelectSearchVideo={handleSelectSearchVideoFile}
           onChangeStepSec={setStepSec}
+          onChangeMatchThreshold={setMatchThreshold}
           onToggleMultiCrop={setSmartMultiCrop}
-          onLoadDemoVideo={loadDemoVideo}
           onStartScan={startVideoScan}
           onStopScan={() => scanAbortRef.current?.abort()}
           onSeekVideo={seekSearchVideo}
@@ -938,7 +954,6 @@ export default function ReIDStudio() {
                   <NeighborhoodDiffGrid
                     probSame={result ? result.probSame : null}
                     swapped={swapped}
-                    mode="bridge"
                   />
                 </div>
 
@@ -997,7 +1012,6 @@ export default function ReIDStudio() {
                 </div>
               )}
 
-              <PipelineScrubber probSame={result ? result.probSame : null} swapped={swapped} />
             </article>
           </div>
 

@@ -33,7 +33,7 @@ export async function GET() {
 
   return NextResponse.json({
     status: "ok",
-    modelVersion: "abdullah-reid-int8-v1",
+    modelVersion: "mobilenetv3-part5-edgeface-onnx",
     storage: "in_memory",
     totalPredictions: total,
     samePersonRate: total > 0 ? Number((sameCount / total).toFixed(4)) : null,
@@ -68,7 +68,7 @@ export async function POST(req: Request) {
       probSame,
       prediction: probSame >= 0.5 ? "SAME_PERSON" : "DIFFERENT_PEOPLE",
       latencyMs: Number.isFinite(latencyMs) ? Math.round(latencyMs) : 0,
-      modelVersion: "abdullah-reid-int8-v1",
+      modelVersion: "mobilenetv3-part5-edgeface-onnx",
     };
     const store = getStore();
     store.push(record);

@@ -1,12 +1,14 @@
 # Secrets & environment files (NEVER commit)
 .env
 .env.*
+.vercel/
 
 # Never commit the 2.9 GB dataset, local test samples, or intermediate caches to Git/Vercel
 archive/
 test_samples/
 ml/artifacts/cache_*.npz
 ml/artifacts/*.pt
+ml/artifacts/video_search_out/
 __pycache__/
 *.pyc
 

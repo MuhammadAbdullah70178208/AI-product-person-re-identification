@@ -1,0 +1,10 @@
+{
+  "architecture": "AhmedReIDNet (CVPR 2015)",
+  "optimizer": "sgd",
+  "lr": 0.01,
+  "momentum": 0.9,
+  "epochs": 2,
+  "batch_size": 128,
+  "hard_negative_epochs": 0,
+  "seed": 42
+}

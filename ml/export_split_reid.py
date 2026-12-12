@@ -13,7 +13,7 @@ import onnxruntime as ort
 import torch
 import torch.nn as nn
 
-from model import EfficientNetB0ReIDNet, MobileNetV3ReIDNet
+from model import MobileNetV3ReIDNet
 
 
 class EncoderOnly(nn.Module):
@@ -45,19 +45,15 @@ class PairHeadOnly(nn.Module):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--backbone", choices=["mobilenet_v3", "efficientnet_b0"], default="efficientnet_b0")
-    parser.add_argument("--ckpt", type=Path, default=Path("ml/artifacts/best_efficientnet_b0_reid.pt"))
+    parser.add_argument("--ckpt", type=Path, default=Path("ml/artifacts/best_mobilenet_reid.pt"))
     args = parser.parse_args()
 
     out_dir = Path("web/public/models")
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    sd = torch.load(args.ckpt, map_location="cpu", weights_only=True)["model_state_dict"]
-    core = (
-        EfficientNetB0ReIDNet(pretrained=False, num_classes=0)
-        if args.backbone == "efficientnet_b0"
-        else MobileNetV3ReIDNet(pretrained=False, num_classes=0)
-    )
+    ckpt_data = torch.load(args.ckpt, map_location="cpu", weights_only=True)
+    sd = ckpt_data["model_state_dict"] if "model_state_dict" in ckpt_data else ckpt_data
+    core = MobileNetV3ReIDNet(pretrained=False, num_classes=0)
     core.load_state_dict({k: v for k, v in sd.items() if not k.startswith("id_classifier.")}, strict=True)
     core.eval()
 
@@ -86,7 +82,6 @@ def main():
     with torch.no_grad():
         e1, g1, p1 = enc(x_dummy)
         e2, g2, p2 = enc(x_dummy.flip(0))
-        ref_probs = torch.softmax(core(x_dummy, x_dummy.flip(0)), dim=1).numpy()
 
     head_path = out_dir / "reid_pair_head.onnx"
     torch.onnx.export(

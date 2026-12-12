@@ -1,4 +1,4 @@
-const CACHE_NAME = "abdullah-reid-v20";
+const CACHE_NAME = "abdullah-reid-v23";
 const MODEL_ASSETS = [
   "/manifest.json",
   "/favicon.ico",
@@ -6,6 +6,15 @@ const MODEL_ASSETS = [
   "/models/reid_pair_head.onnx",
   "/models/scrfd_500m.onnx",
   "/models/edgeface_xxs.onnx",
+  "/wasm/ort-wasm-simd-threaded.mjs",
+  "/wasm/ort-wasm-simd-threaded.wasm",
+  "/evaluation/evaluation_report.json",
+  "/samples/probe_camA.png",
+  "/samples/same_camB.png",
+  "/samples/diff_probeA.png",
+  "/samples/diff_cand1.png",
+  "/samples/diff_cand2.png",
+  "/samples/diff_cand3.png",
   "/icons/brand-logo.png",
   "/icons/icon-192.png",
   "/icons/icon-512.png"

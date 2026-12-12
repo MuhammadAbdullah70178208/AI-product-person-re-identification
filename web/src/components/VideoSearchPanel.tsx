@@ -1,9 +1,9 @@
 "use client";
 
 import React, { useState } from "react";
-import { FileDown, Film, Loader2, Play, ScanSearch, Square, Video } from "lucide-react";
+import { Expand, FileDown, Film, Loader2, ScanSearch, Square, Video } from "lucide-react";
 import type { MediaSlot } from "@/data/reidArchitecture";
-import { formatSec, type CropPreset, type VideoScanMatch } from "@/lib/reidInference";
+import { formatSec, MAX_VIDEO_SCAN_SAMPLES, type CropPreset, type VideoScanMatch } from "@/lib/reidInference";
 import ImagePairUploader from "./ImagePairUploader";
 
 interface VideoSearchPanelProps {
@@ -12,35 +12,30 @@ interface VideoSearchPanelProps {
   searchVideoRef: React.RefObject<HTMLVideoElement | null>;
   searchVideoUrl: string | null;
   stepSec: number;
+  matchThreshold: number;
   smartMultiCrop: boolean;
   scanning: boolean;
   scanProgress: { done: number; total: number } | null;
   videoDuration: number;
+  videoScanNote: string | null;
   timeline: VideoScanMatch[];
-  demoLoading: boolean;
   pdfBusy: boolean;
   modelReady: boolean;
   onSelectTargetFile: (file: File | undefined) => void;
   onOpenTargetCamera: () => void;
   onChangeTargetCrop: (preset: CropPreset) => void;
   onGrabTargetFrame: () => void;
-  onSelectSearchVideo: (url: string) => void;
+  onSelectSearchVideo: (file: File | undefined) => void;
   onChangeStepSec: (step: number) => void;
+  onChangeMatchThreshold: (threshold: number) => void;
   onToggleMultiCrop: (enabled: boolean) => void;
-  onLoadDemoVideo: () => void;
   onStartScan: () => void;
   onStopScan: () => void;
   onSeekVideo: (timeSec: number) => void;
   onDownloadPdf: () => void;
 }
 
-const CAMERAS = [
-  { id: "CAM-01", loc: "North Walkway" },
-  { id: "CAM-02", loc: "Courtyard East" },
-  { id: "CAM-03", loc: "Atrium Gate" },
-  { id: "CAM-05", loc: "Plaza South" },
-  { id: "CAM-06", loc: "West Exit" },
-];
+const CONFIRMED_MIN = 0.78;
 
 export default function VideoSearchPanel({
   targetSlot,
@@ -48,12 +43,13 @@ export default function VideoSearchPanel({
   searchVideoRef,
   searchVideoUrl,
   stepSec,
+  matchThreshold,
   smartMultiCrop,
   scanning,
   scanProgress,
   videoDuration,
+  videoScanNote,
   timeline,
-  demoLoading,
   pdfBusy,
   modelReady,
   onSelectTargetFile,
@@ -62,52 +58,64 @@ export default function VideoSearchPanel({
   onGrabTargetFrame,
   onSelectSearchVideo,
   onChangeStepSec,
+  onChangeMatchThreshold,
   onToggleMultiCrop,
-  onLoadDemoVideo,
   onStartScan,
   onStopScan,
   onSeekVideo,
   onDownloadPdf,
 }: VideoSearchPanelProps) {
-  const [selectedCam, setSelectedCam] = useState(CAMERAS[0]);
+  const [modalFrame, setModalFrame] = useState<VideoScanMatch | null>(null);
+  const confirmCut = Math.max(CONFIRMED_MIN, matchThreshold);
   const topMatches = [...timeline].sort((a, b) => b.probSame - a.probSame).slice(0, 6);
+  const confirmedCount = timeline.filter((t) => t.probSame >= confirmCut).length;
+  const potentialCount = timeline.filter(
+    (t) => t.probSame >= matchThreshold && t.probSame < confirmCut
+  ).length;
+
+  const getTier = (prob: number) => {
+    if (prob >= confirmCut) {
+      return {
+        label: "CONFIRMED MATCH",
+        badgeClass: "bg-success-container text-on-success-container",
+        borderClass: "border-success",
+        barClass: "bg-success",
+      };
+    }
+    if (prob >= matchThreshold) {
+      return {
+        label: "POTENTIAL MATCH",
+        badgeClass: "bg-secondary-container text-on-secondary-container",
+        borderClass: "border-secondary",
+        barClass: "bg-secondary",
+      };
+    }
+    return {
+      label: "BELOW THRESHOLD",
+      badgeClass: "bg-surface-container text-on-surface-variant",
+      borderClass: "border-outline-variant",
+      barClass: "bg-surface-variant",
+    };
+  };
 
   return (
     <section
-      aria-label="Video feed and camera selection"
+      aria-label="Image-to-Video Person Search"
       className="flex flex-col gap-4 rounded border border-outline-variant bg-surface-lowest p-5 sm:p-6"
     >
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-outline-variant pb-3">
         <div className="flex flex-wrap items-center gap-2">
           <Video className="h-4 w-4 text-primary" aria-hidden="true" />
           <h2 className="font-headline text-xl font-semibold text-on-surface">
-            Video Tracklet &amp; Camera Feed
+            Image-to-Video Person Search
           </h2>
           <span className="rounded-sm border border-outline-variant bg-surface-container px-2 py-0.5 font-mono text-xs text-primary">
-            ON-DEVICE VIDEO SCAN
+            ONNX EMBEDDING SEARCH
           </span>
         </div>
-
-        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Camera source selection">
-          <span className="font-mono text-xs text-on-surface-variant">CAMERA:</span>
-          {CAMERAS.map((cam) => {
-            const active = selectedCam.id === cam.id;
-            return (
-              <button
-                key={cam.id}
-                type="button"
-                onClick={() => setSelectedCam(cam)}
-                className={`cursor-pointer rounded-sm border px-2.5 py-1 font-mono text-xs transition-colors duration-100 ${
-                  active
-                    ? "border-primary bg-primary text-on-primary"
-                    : "border-outline-variant bg-surface-low text-on-surface-variant hover:text-on-surface"
-                }`}
-              >
-                {cam.id}
-              </button>
-            );
-          })}
-        </div>
+        <span className="font-mono text-xs text-on-surface-variant">
+          Potential ≥ {(matchThreshold * 100).toFixed(0)}% · Confirmed ≥ {(confirmCut * 100).toFixed(0)}%
+        </span>
       </div>
 
       <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-12">
@@ -126,17 +134,10 @@ export default function VideoSearchPanel({
               <div className="flex flex-col items-center gap-2 px-6 text-center text-inverse-on-surface/80">
                 <Film className="h-8 w-8 text-secondary-container" aria-hidden="true" />
                 <p className="text-xs leading-relaxed">
-                  Select any surveillance/phone video below or click <strong>Load 4s Demo</strong> to scan timestamps for the Target Person.
+                  Upload any MP4 or WebM video below and click <strong>Scan Video</strong> to extract pedestrian crops and rank matches against your reference photo.
                 </p>
               </div>
             )}
-
-            <div className="pointer-events-none absolute left-3 top-3 flex items-center gap-2 rounded-sm bg-inverse-surface/90 px-2.5 py-1 font-mono text-xs text-inverse-on-surface">
-              <span className="inline-block h-2 w-2 rounded-full bg-secondary-container" />
-              <span>
-                {selectedCam.id} · {selectedCam.loc}
-              </span>
-            </div>
 
             {videoDuration > 0 && (
               <div className="pointer-events-none absolute right-3 top-3 rounded-sm bg-inverse-surface/90 px-2.5 py-1 font-mono text-xs text-inverse-on-surface tabular-nums">
@@ -145,41 +146,26 @@ export default function VideoSearchPanel({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 rounded border border-outline-variant bg-surface-low px-3 py-2">
+          <div className="flex flex-wrap items-center gap-3 rounded border border-outline-variant bg-surface-low px-3 py-2">
             <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm border border-outline-variant bg-surface-lowest px-3 py-1.5 text-xs font-semibold text-on-surface transition-colors duration-100 hover:border-primary">
               <Film className="h-3.5 w-3.5 text-primary" />
               Select Video
               <input
                 type="file"
-                accept="video/*"
+                accept="video/mp4,video/webm,video/quicktime,video/*"
                 className="hidden"
                 onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (!f) return;
-                  onSelectSearchVideo(URL.createObjectURL(f));
+                  onSelectSearchVideo(e.target.files?.[0]);
+                  e.currentTarget.value = "";
                 }}
               />
             </label>
-
-            <button
-              type="button"
-              onClick={onLoadDemoVideo}
-              disabled={demoLoading}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm border border-outline-variant bg-surface-lowest px-3 py-1.5 text-xs font-semibold text-on-surface transition-colors duration-100 hover:border-primary disabled:opacity-50"
-            >
-              {demoLoading ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
-              ) : (
-                <Play className="h-3.5 w-3.5 text-primary" />
-              )}
-              {demoLoading ? "Generating..." : "Load 4s Demo"}
-            </button>
 
             <label
               htmlFor="step-select"
               className="flex items-center gap-1.5 font-mono text-xs text-on-surface"
             >
-              STEP:
+              INTERVAL:
               <select
                 id="step-select"
                 value={stepSec}
@@ -190,6 +176,24 @@ export default function VideoSearchPanel({
                 <option value={1}>1.0s</option>
                 <option value={2}>2.0s</option>
               </select>
+            </label>
+
+            <label
+              htmlFor="threshold-slider"
+              className="flex items-center gap-1.5 font-mono text-xs text-on-surface tabular-nums"
+            >
+              THRESHOLD:
+              <input
+                id="threshold-slider"
+                type="range"
+                min={0.35}
+                max={0.9}
+                step={0.05}
+                value={matchThreshold}
+                onChange={(e) => onChangeMatchThreshold(Number(e.target.value))}
+                className="w-20 accent-primary"
+              />
+              <span>{(matchThreshold * 100).toFixed(0)}%</span>
             </label>
 
             <label
@@ -233,7 +237,7 @@ export default function VideoSearchPanel({
           {scanning && scanProgress && (
             <div aria-busy="true" className="rounded border border-outline-variant bg-surface-low p-3">
               <div className="mb-1.5 flex justify-between font-mono text-xs text-on-surface tabular-nums">
-                <span>Scanning 60×160 crops on-device...</span>
+                <span>Extracting 60×160 crops &amp; embeddings on-device...</span>
                 <span>
                   {scanProgress.done} / {scanProgress.total}
                 </span>
@@ -250,11 +254,11 @@ export default function VideoSearchPanel({
           )}
         </div>
 
-        {/* Target Query Person + Stream Details (4 cols) */}
+        {/* Target Query Person (4 cols) */}
         <div className="flex flex-col justify-between gap-3 rounded border border-outline-variant bg-surface-low p-4 lg:col-span-4">
           <div className="flex items-center justify-between border-b border-outline-variant pb-2">
             <span className="font-headline text-base font-semibold text-on-surface">
-              Target Query &amp; Stream
+              Reference Person Photo
             </span>
             <span className="font-mono text-xs text-primary">60×160×3</span>
           </div>
@@ -262,7 +266,7 @@ export default function VideoSearchPanel({
           <ImagePairUploader
             slot={targetSlot}
             headerTag="TARGET · QUERY"
-            footerTag={`${selectedCam.id} input`}
+            footerTag="Reference input"
             videoRef={targetVideoRef}
             onSelectFile={onSelectTargetFile}
             onOpenCamera={onOpenTargetCamera}
@@ -271,8 +275,13 @@ export default function VideoSearchPanel({
           />
 
           <p className="text-xs leading-snug text-on-surface-variant">
-            Face+Body Hybrid Re-ID: when your face is visible in Target &amp; Video, SCRFD + EdgeFace matches your identity even across dress/outfit changes; for back-views or distant crowds, MobileNetV3 Body Re-ID takes over.
+            On-device WebAssembly scan (up to {MAX_VIDEO_SCAN_SAMPLES} sampled frames per clip; long videos auto-adjust interval). OpenCV server-side tracking (<code className="font-mono">ml/video_search.py</code>) runs locally via CLI only and is disabled on hosted Vercel serverless functions.
           </p>
+          {videoScanNote && (
+            <p className="rounded-sm border border-outline-variant bg-surface-lowest px-2.5 py-1.5 font-mono text-[11px] text-primary">
+              {videoScanNote}
+            </p>
+          )}
         </div>
       </div>
 
@@ -284,16 +293,11 @@ export default function VideoSearchPanel({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="font-headline text-base font-semibold text-on-surface">
-                Video Timeline Heatmap ({timeline.length} samples · {videoDuration.toFixed(1)}s)
+                Video Timeline Results ({timeline.length} samples · {videoDuration.toFixed(1)}s · {confirmedCount} confirmed, {potentialCount} potential)
               </h3>
               <p className="text-xs text-on-surface-variant">
-                Click any timeline bar or frame card to jump directly to that timestamp.
+                Click any timeline bar or timestamp card to jump in the video, or click Open Frame to inspect full resolution.
               </p>
-              {timeline.every((t) => t.probSame < 0.5) && (
-                <p className="mt-1 font-mono text-[11px] text-amber-700">
-                  No frame reached ≥50%: if facing away, wear matching clothes; if wearing a different dress, use a clear front/side-face Target photo and keep Multi-Crop enabled.
-                </p>
-              )}
             </div>
             <button
               type="button"
@@ -313,16 +317,14 @@ export default function VideoSearchPanel({
           <div className="flex h-12 items-end gap-1 rounded-sm border border-outline-variant bg-surface-lowest p-1.5">
             {timeline.map((item) => {
               const pct = Math.round(item.probSame * 100);
-              const isMatch = item.probSame >= 0.5;
+              const tier = getTier(item.probSame);
               return (
                 <button
                   key={item.timeSec}
                   type="button"
                   onClick={() => onSeekVideo(item.timeSec)}
-                  title={`${formatSec(item.timeSec)} — ${pct}% (${item.cropLabel})`}
-                  className={`flex-1 cursor-pointer rounded-none transition-opacity hover:opacity-80 ${
-                    isMatch ? "bg-success" : "bg-surface-variant"
-                  }`}
+                  title={`${formatSec(item.timeSec)} — ${pct}% · ${tier.label} (${item.cropLabel})`}
+                  className={`flex-1 cursor-pointer rounded-none transition-opacity hover:opacity-80 ${tier.barClass}`}
                   style={{ height: `${Math.max(14, pct)}%` }}
                 />
               );
@@ -331,43 +333,78 @@ export default function VideoSearchPanel({
 
           <div className="grid gap-3 sm:grid-cols-3">
             {topMatches.map((m) => {
-              const isMatch = m.probSame >= 0.5;
+              const tier = getTier(m.probSame);
               return (
-                <button
+                <div
                   key={m.timeSec}
-                  type="button"
-                  onClick={() => onSeekVideo(m.timeSec)}
-                  className={`flex cursor-pointer items-center gap-2.5 rounded border p-2.5 text-left transition-colors duration-100 hover:border-primary ${
-                    isMatch
-                      ? "border-success bg-surface-lowest"
-                      : "border-outline-variant bg-surface-lowest"
-                  }`}
+                  className={`flex flex-col gap-2 rounded border bg-surface-lowest p-2.5 ${tier.borderClass}`}
                 >
-                  <img
-                    src={m.snapshotDataUrl}
-                    alt={`Frame at ${m.timeSec}s`}
-                    className="h-14 w-16 shrink-0 rounded-sm border border-outline-variant object-cover"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-1 font-mono text-xs tabular-nums">
-                      <span className="font-semibold text-on-surface">{formatSec(m.timeSec)}</span>
-                      <span
-                        className={`rounded-sm px-1.5 py-0.5 text-[11px] font-semibold ${
-                          isMatch
-                            ? "bg-success-container text-on-success-container"
-                            : "bg-surface-container text-on-surface-variant"
-                        }`}
-                      >
-                        {(m.probSame * 100).toFixed(1)}%
-                      </span>
+                  <button
+                    type="button"
+                    onClick={() => onSeekVideo(m.timeSec)}
+                    className="flex cursor-pointer items-center gap-2.5 text-left"
+                  >
+                    <img
+                      src={m.snapshotDataUrl}
+                      alt={`Frame at ${m.timeSec}s`}
+                      className="h-14 w-16 shrink-0 rounded-sm border border-outline-variant object-cover"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-1 font-mono text-xs tabular-nums">
+                        <span className="font-semibold text-on-surface">{formatSec(m.timeSec)}</span>
+                        <span className={`rounded-sm px-1.5 py-0.5 text-[11px] font-semibold ${tier.badgeClass}`}>
+                          {(m.probSame * 100).toFixed(1)}%
+                        </span>
+                      </div>
+                      <p className="mt-1 font-mono text-[10px] font-semibold text-on-surface">
+                        {tier.label}
+                      </p>
+                      <p className="font-mono text-[10px] text-on-surface-variant">
+                        Region: {m.cropLabel}
+                      </p>
                     </div>
-                    <p className="mt-1 font-mono text-[11px] text-on-surface-variant">
-                      Region: {m.cropLabel}
-                    </p>
-                  </div>
-                </button>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setModalFrame(m)}
+                    className="inline-flex cursor-pointer items-center justify-center gap-1 rounded-sm border border-outline-variant bg-surface-low px-2 py-1 font-mono text-[11px] font-medium text-on-surface hover:border-primary"
+                  >
+                    <Expand className="h-3 w-3 text-primary" />
+                    Open Frame
+                  </button>
+                </div>
               );
             })}
+          </div>
+        </div>
+      )}
+
+      {modalFrame && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Original Matching Frame"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/65 p-4"
+        >
+          <div className="w-full max-w-2xl rounded border border-outline-variant bg-surface-lowest p-5">
+            <div className="mb-3 flex items-center justify-between border-b border-outline-variant pb-2">
+              <div className="font-mono text-xs font-semibold text-on-surface">
+                Timestamp {formatSec(modalFrame.timeSec)} · {(modalFrame.probSame * 100).toFixed(1)}% ·{" "}
+                {getTier(modalFrame.probSame).label} ({modalFrame.cropLabel})
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalFrame(null)}
+                className="cursor-pointer rounded-sm border border-outline-variant bg-surface-low px-2.5 py-1 font-mono text-xs text-on-surface hover:border-primary"
+              >
+                Close
+              </button>
+            </div>
+            <img
+              src={modalFrame.snapshotDataUrl}
+              alt={`Original matching frame at ${formatSec(modalFrame.timeSec)}`}
+              className="max-h-[70vh] w-full rounded-sm border border-outline-variant bg-black object-contain"
+            />
           </div>
         </div>
       )}

@@ -111,6 +111,55 @@ def build_identity_splits(
     return {"train": train_df, "val": val_df, "test": test_df}
 
 
+def extract_camera_id(filename: str) -> str:
+    """CUHK03 filenames follow '<cam_pair>_<pid>_<cam>_<idx>.png'."""
+    parts = filename.split("_")
+    return parts[2] if len(parts) > 2 else "0"
+
+
+def build_query_gallery_split(
+    split_df: pd.DataFrame,
+    max_ids: int = 0,
+    seed: int = 42,
+) -> tuple[list[tuple[str, str, str]], list[tuple[str, str, str]]]:
+    """
+    Build cross-view (when available) Query and Gallery lists from an unseen split DataFrame.
+    Returns (queries, gallery) where each item is (filename, person_id, camera_id).
+    """
+    imgs_by_id: dict[str, set[str]] = {}
+    for col_im, col_id in [("image1", "id1"), ("image2", "id2")]:
+        for im, pid in zip(split_df["image1" if col_im == "image1" else "image2"], split_df[col_id]):
+            imgs_by_id.setdefault(str(pid), set()).add(str(im))
+
+    rng = random.Random(seed)
+    eligible_ids = sorted(pid for pid, imgs in imgs_by_id.items() if len(imgs) >= 2)
+    if max_ids > 0 and len(eligible_ids) > max_ids:
+        rng.shuffle(eligible_ids)
+        eligible_ids = sorted(eligible_ids[:max_ids])
+
+    queries: list[tuple[str, str, str]] = []
+    gallery: list[tuple[str, str, str]] = []
+    for pid in eligible_ids:
+        imgs = sorted(imgs_by_id[pid])
+        by_cam: dict[str, list[str]] = {}
+        for im in imgs:
+            by_cam.setdefault(extract_camera_id(im), []).append(im)
+
+        if len(by_cam) >= 2:
+            cams = sorted(by_cam.keys())
+            q_im = rng.choice(by_cam[cams[0]])
+            g_ims = [im for c in cams[1:] for im in by_cam[c]]
+        else:
+            q_im = imgs[0]
+            g_ims = imgs[1:]
+
+        queries.append((q_im, pid, extract_camera_id(q_im)))
+        for g_im in g_ims:
+            gallery.append((g_im, pid, extract_camera_id(g_im)))
+
+    return queries, gallery
+
+
 def load_image_uint8(path: Path) -> np.ndarray:
     """Load RGB image resized to (H=160, W=60) as uint8 HWC numpy array."""
     with Image.open(path) as img:

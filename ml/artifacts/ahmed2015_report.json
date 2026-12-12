@@ -1,0 +1,82 @@
+{
+  "architecture": "AhmedReIDNet (CVPR 2015)",
+  "config": {
+    "architecture": "AhmedReIDNet (CVPR 2015)",
+    "optimizer": "sgd",
+    "lr": 0.01,
+    "momentum": 0.9,
+    "epochs": 2,
+    "batch_size": 128,
+    "hard_negative_epochs": 0,
+    "seed": 42
+  },
+  "device": "cpu",
+  "total_seconds": 308.0,
+  "parameters": 2308147,
+  "splits": {
+    "train": {
+      "pairs": 500,
+      "pos_same": 250,
+      "neg_diff": 250
+    },
+    "val": {
+      "pairs": 150,
+      "pos_same": 75,
+      "neg_diff": 75
+    },
+    "test": {
+      "pairs": 8440,
+      "pos_same": 4220,
+      "neg_diff": 4220
+    }
+  },
+  "history": [
+    {
+      "epoch": 1,
+      "train_loss": 0.6931,
+      "train_accuracy": 0.512,
+      "val_loss": 0.69306,
+      "val_accuracy": 0.5,
+      "val_f1": 0.0,
+      "seconds": 27.88
+    },
+    {
+      "epoch": 2,
+      "train_loss": 0.69299,
+      "train_accuracy": 0.512,
+      "val_loss": 0.69306,
+      "val_accuracy": 0.5,
+      "val_f1": 0.0,
+      "seconds": 34.04
+    }
+  ],
+  "best_val_accuracy": 0.5,
+  "test_metrics": {
+    "accuracy": 0.5,
+    "precision": 0.0,
+    "recall": 0.0,
+    "f1": 0.0,
+    "tp": 0,
+    "fp": 0,
+    "tn": 4220,
+    "fn": 4220,
+    "samples": 8440,
+    "loss": 0.69315
+  },
+  "retrieval_metrics": {
+    "rank1": 0.13333,
+    "rank5": 0.2,
+    "rank10": 0.53333,
+    "mAP": 0.11146,
+    "queries": 15,
+    "gallery_size": 74
+  },
+  "charts": [
+    "loss_curve.png",
+    "accuracy_curve.png",
+    "confusion_matrix.png"
+  ],
+  "onnx": {
+    "skipped": true
+  }
+}

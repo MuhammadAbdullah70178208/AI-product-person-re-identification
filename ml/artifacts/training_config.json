@@ -1,0 +1,9 @@
+{
+  "backbone": "mobilenet_v3",
+  "epochs": 14,
+  "p_ids": 32,
+  "k_imgs": 4,
+  "neg_weight": 1.55,
+  "cloth_change_prob": 0.0,
+  "seed": 42
+}

@@ -3,7 +3,9 @@
   "version": "2.0.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "copy-wasm": "node -e \"const fs=require('fs'),p=require('path');fs.mkdirSync('public/wasm',{recursive:true});for(const f of['ort-wasm-simd-threaded.wasm','ort-wasm-simd-threaded.mjs'])fs.copyFileSync(p.join('node_modules/onnxruntime-web/dist',f),p.join('public/wasm',f));\"",
+    "dev": "npm run copy-wasm && next dev",
+    "prebuild": "npm run copy-wasm",
     "build": "next build",
     "start": "next start",
     "lint": "tsc --noEmit"
@@ -12,7 +14,7 @@
     "jspdf": "^4.2.1",
     "lucide-react": "^0.468.0",
     "next": "^15.1.0",
-    "onnxruntime-web": "^1.20.1",
+    "onnxruntime-web": "1.31.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

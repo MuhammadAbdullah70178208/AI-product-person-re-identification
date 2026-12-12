@@ -24,7 +24,8 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
 
-from dataset import CUHK03PairsDataset, build_identity_splits, load_image_uint8, preload_image_cache
+from dataset import CUHK03PairsDataset, build_identity_splits, build_query_gallery_split, load_image_uint8, preload_image_cache
+from evaluate import compute_classification_metrics, evaluate_retrieval_ahmed, save_evaluation_charts
 from model import AhmedReIDNet, count_parameters
 
 
@@ -99,25 +100,18 @@ def export_to_onnx(
 
 def evaluate_onnx(onnx_path: Path, loader: DataLoader) -> dict[str, float]:
     sess = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
-    tp = fp = tn = fn = total = 0
+    preds_all: list[np.ndarray] = []
+    labels_all: list[np.ndarray] = []
     for img1, img2, labels in loader:
         probs = sess.run(["probs"], {"img1": img1.numpy(), "img2": img2.numpy()})[0]
-        preds = np.argmax(probs, axis=1)
-        y = labels.numpy()
-        total += len(y)
-        tp += int(((preds == 1) & (y == 1)).sum())
-        fp += int(((preds == 1) & (y == 0)).sum())
-        tn += int(((preds == 0) & (y == 0)).sum())
-        fn += int(((preds == 0) & (y == 1)).sum())
-    acc = (tp + tn) / max(1, total)
-    prec = tp / max(1, tp + fp)
-    rec = tp / max(1, tp + fn)
-    f1 = 2 * prec * rec / max(1e-9, prec + rec)
+        preds_all.append(np.argmax(probs, axis=1))
+        labels_all.append(labels.numpy())
+    m = compute_classification_metrics(np.concatenate(preds_all), np.concatenate(labels_all))
     return {
-        "int8_test_accuracy": round(acc, 5),
-        "int8_test_precision": round(prec, 5),
-        "int8_test_recall": round(rec, 5),
-        "int8_test_f1": round(f1, 5),
+        "int8_test_accuracy": m["accuracy"],
+        "int8_test_precision": m["precision"],
+        "int8_test_recall": m["recall"],
+        "int8_test_f1": m["f1"],
     }
 
 
@@ -130,39 +124,25 @@ def evaluate(
     model.eval()
     total_loss = 0.0
     total_samples = 0
-    tp = fp = tn = fn = 0
+    preds_all: list[np.ndarray] = []
+    labels_all: list[np.ndarray] = []
 
     with torch.no_grad():
         for img1, img2, labels in loader:
             img1, img2, labels = img1.to(device), img2.to(device), labels.to(device)
             logits = model(img1, img2)
             loss = criterion(logits, labels)
-            preds = logits.argmax(dim=1)
-
             bs = labels.size(0)
             total_loss += float(loss.item()) * bs
             total_samples += bs
-            tp += int(((preds == 1) & (labels == 1)).sum().item())
-            fp += int(((preds == 1) & (labels == 0)).sum().item())
-            tn += int(((preds == 0) & (labels == 0)).sum().item())
-            fn += int(((preds == 0) & (labels == 1)).sum().item())
+            preds_all.append(logits.argmax(dim=1).cpu().numpy())
+            labels_all.append(labels.cpu().numpy())
 
-    acc = (tp + tn) / max(1, total_samples)
-    precision = tp / max(1, tp + fp)
-    recall = tp / max(1, tp + fn)
-    f1 = 2 * precision * recall / max(1e-9, precision + recall)
-    return {
-        "loss": round(total_loss / max(1, total_samples), 5),
-        "accuracy": round(acc, 5),
-        "precision": round(precision, 5),
-        "recall": round(recall, 5),
-        "f1": round(f1, 5),
-        "tp": tp,
-        "fp": fp,
-        "tn": tn,
-        "fn": fn,
-        "samples": total_samples,
-    }
+    return compute_classification_metrics(
+        np.concatenate(preds_all),
+        np.concatenate(labels_all),
+        loss=total_loss / max(1, total_samples),
+    )
 
 
 def _cap_balanced_pairs(df: pd.DataFrame, max_pairs: int, seed: int) -> pd.DataFrame:
@@ -183,12 +163,18 @@ def main():
     parser.add_argument("--onnx-out", type=Path, default=Path("web/public/models/reid_ahmed2015.onnx"))
     parser.add_argument("--epochs", type=int, default=8)
     parser.add_argument("--batch-size", type=int, default=128)
-    parser.add_argument("--lr", type=float, default=1e-3)
+    parser.add_argument("--optimizer", choices=["sgd", "adamw"], default="sgd", help="Paper uses SGD with momentum=0.9")
+    parser.add_argument("--lr", type=float, default=1e-2)
+    parser.add_argument("--momentum", type=float, default=0.9)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--max-train-pairs", type=int, default=0)
     parser.add_argument("--max-val-pairs", type=int, default=0)
+    parser.add_argument("--max-retrieval-queries", type=int, default=40)
     parser.add_argument("--hard-negative-epochs", type=int, default=2)
     parser.add_argument("--no-quantize", action="store_true")
+    parser.add_argument("--skip-onnx", action="store_true", help="Skip overwriting web ONNX artifacts")
+    parser.add_argument("--resume", action="store_true", help="Resume from ahmed2015_last.pt if available")
+    parser.add_argument("--force", action="store_true", help="Retrain even if ahmed2015_best.pt already exists")
     args = parser.parse_args()
 
     torch.manual_seed(args.seed)
@@ -209,7 +195,18 @@ def main():
         base_filenames.extend(df["image2"].tolist())
 
     args.artifacts_dir.mkdir(parents=True, exist_ok=True)
-    image_cache = preload_image_cache(base_filenames, args.images_dir)
+    cache_npz = args.artifacts_dir / "cache_cuhk03_full.npz"
+    if cache_npz.exists():
+        needed = sorted(set(base_filenames))
+        with np.load(cache_npz, allow_pickle=False) as npz:
+            idx_map = {str(k): i for i, k in enumerate(npz["names"])}
+            imgs_arr = npz["images"]
+            image_cache = {n: imgs_arr[idx_map[n]] for n in needed if n in idx_map}
+        missing = [n for n in needed if n not in image_cache]
+        if missing:
+            image_cache.update(preload_image_cache(missing, args.images_dir))
+    else:
+        image_cache = preload_image_cache(base_filenames, args.images_dir)
 
     if args.detected_dir is not None and args.detected_dir.exists():
         det_files = {p.name for p in args.detected_dir.glob("*.png")}
@@ -255,14 +252,46 @@ def main():
 
     model = AhmedReIDNet(dropout_p=0.25).to(device)
     criterion = nn.CrossEntropyLoss()
-    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=5e-4)
+    if args.optimizer == "sgd":
+        optimizer = torch.optim.SGD(model.parameters(), lr=args.lr, momentum=args.momentum, weight_decay=5e-4)
+    else:
+        optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=5e-4)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, args.epochs))
 
     best_val_acc = -1.0
-    best_ckpt = args.artifacts_dir / "best_model.pt"
-    history = []
+    best_ckpt = args.artifacts_dir / "ahmed2015_best.pt"
+    last_ckpt = args.artifacts_dir / "ahmed2015_last.pt"
+    config = {
+        "architecture": "AhmedReIDNet (CVPR 2015)",
+        "optimizer": args.optimizer,
+        "lr": args.lr,
+        "momentum": args.momentum if args.optimizer == "sgd" else 0.0,
+        "epochs": args.epochs,
+        "batch_size": args.batch_size,
+        "hard_negative_epochs": args.hard_negative_epochs,
+        "seed": args.seed,
+    }
+    (args.artifacts_dir / "ahmed2015_config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
 
-    for epoch in range(1, args.epochs + 1):
+    history = []
+    start_epoch = 1
+    if best_ckpt.exists() and not args.resume and not args.force:
+        print(f"Checkpoint already exists at {best_ckpt}. Pass --resume or --force to retrain.", flush=True)
+        return
+
+    if args.resume and last_ckpt.exists():
+        state = torch.load(last_ckpt, map_location=device, weights_only=False)
+        model.load_state_dict(state["model_state_dict"], strict=True)
+        if "optimizer_state_dict" in state:
+            optimizer.load_state_dict(state["optimizer_state_dict"])
+        if "scheduler_state_dict" in state:
+            scheduler.load_state_dict(state["scheduler_state_dict"])
+        best_val_acc = float(state.get("best_val_acc", -1.0))
+        history = list(state.get("history", []))
+        start_epoch = int(state.get("epoch", 0)) + 1
+        print(f"Resuming AhmedReIDNet from epoch {start_epoch} (best_val_acc={best_val_acc:.4f})", flush=True)
+
+    for epoch in range(start_epoch, args.epochs + 1):
         ep_t0 = time.time()
         model.train()
         running_loss = running_correct = running_total = 0
@@ -295,7 +324,19 @@ def main():
         print(f"Epoch {epoch:02d}/{args.epochs} | train_acc={row['train_accuracy']:.4f} | val_acc={row['val_accuracy']:.4f}")
         if val_metrics["accuracy"] > best_val_acc:
             best_val_acc = val_metrics["accuracy"]
-            torch.save({"model_state_dict": model.state_dict()}, best_ckpt)
+            torch.save({"model_state_dict": model.state_dict(), "epoch": epoch, "config": config}, best_ckpt)
+        torch.save(
+            {
+                "epoch": epoch,
+                "model_state_dict": model.state_dict(),
+                "optimizer_state_dict": optimizer.state_dict(),
+                "scheduler_state_dict": scheduler.state_dict(),
+                "best_val_acc": best_val_acc,
+                "history": history,
+                "config": config,
+            },
+            last_ckpt,
+        )
 
     best_state = torch.load(best_ckpt, map_location=device, weights_only=True)
     model.load_state_dict(best_state["model_state_dict"])
@@ -332,12 +373,18 @@ def main():
         model.load_state_dict(torch.load(best_ckpt, map_location=device, weights_only=True)["model_state_dict"])
 
     test_metrics = evaluate(model, test_loader, criterion, device)
-    onnx_info = export_to_onnx(best_ckpt, args.onnx_out, quantize_int8=not args.no_quantize)
-    onnx_info.update(evaluate_onnx(args.onnx_out, test_loader))
-    if best_ckpt.exists():
-        best_ckpt.unlink()
+    queries, gallery = build_query_gallery_split(splits["test"], max_ids=args.max_retrieval_queries, seed=args.seed)
+    retrieval_metrics = evaluate_retrieval_ahmed(model, queries, gallery, image_cache, device)
+    charts = save_evaluation_charts(history, test_metrics, args.artifacts_dir / "charts_ahmed2015")
+
+    onnx_info: dict[str, float | str | int | bool] = {"skipped": True}
+    if not args.skip_onnx:
+        onnx_info = export_to_onnx(best_ckpt, args.onnx_out, quantize_int8=not args.no_quantize)
+        onnx_info.update(evaluate_onnx(args.onnx_out, test_loader))
 
     report = {
+        "architecture": "AhmedReIDNet (CVPR 2015)",
+        "config": config,
         "device": str(device),
         "total_seconds": round(time.time() - t0, 2),
         "parameters": count_parameters(model),
@@ -345,10 +392,12 @@ def main():
         "history": history,
         "best_val_accuracy": best_val_acc,
         "test_metrics": test_metrics,
+        "retrieval_metrics": retrieval_metrics,
+        "charts": charts,
         "onnx": onnx_info,
     }
-    (args.artifacts_dir / "training_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-    print("Done:", json.dumps({"test_metrics": test_metrics, "onnx": onnx_info}, indent=2))
+    (args.artifacts_dir / "ahmed2015_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    print("Done:", json.dumps({"test_metrics": test_metrics, "retrieval_metrics": retrieval_metrics}, indent=2))
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ export const REID_PAIR_HEAD_URL = "/models/reid_pair_head.onnx";
 export const FACE_DET_URL = "/models/scrfd_500m.onnx";
 export const FACE_REC_URL = "/models/edgeface_xxs.onnx";
 export const MODEL_URL = REID_ENCODER_URL;
+export const ORT_WASM_LOCAL = "/wasm/";
 export const ORT_WASM_CDN = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/";
 
 const FACE_DET_SIZE = 640;
@@ -113,7 +114,13 @@ async function getInferenceBundle(): Promise<InferenceBundle> {
   if (!bundlePromise) {
     bundlePromise = (async () => {
       const ort = await getOrt();
-      ort.env.wasm.wasmPaths = ORT_WASM_CDN;
+      // Prefer self-hosted /wasm/ assets so offline PWA and CDN-restricted networks succeed; fall back cleanly to CDN
+      try {
+        const probe = await fetch(`${ORT_WASM_LOCAL}ort-wasm-simd-threaded.wasm`, { method: "HEAD" });
+        ort.env.wasm.wasmPaths = probe.ok ? ORT_WASM_LOCAL : ORT_WASM_CDN;
+      } catch {
+        ort.env.wasm.wasmPaths = ORT_WASM_CDN;
+      }
       // Single-threaded WASM works everywhere (static Vercel, iOS Safari, Android Chrome) without COOP/COEP
       ort.env.wasm.numThreads = 1;
       const [encoder, pairHead, faceDet, faceRec] = await Promise.all([
@@ -691,7 +698,7 @@ function detectMotionPersonCrops(
   }
 
   clusters.sort((a, b) => b.mass - a.mass);
-  return clusters.slice(0, 3).map((cl, idx) => {
+  return clusters.slice(0, 6).map((cl, idx) => {
     const x1 = clamp01(cl.minX / gx - 0.03, 0, 0.9);
     const x2 = clamp01((cl.maxX + 1) / gx + 0.03, x1 + 0.16, 1);
     const y1 = clamp01(cl.minY / gy - 0.06, 0, 0.8);
@@ -706,8 +713,14 @@ function detectMotionPersonCrops(
   });
 }
 
+export const MAX_VIDEO_SCAN_SAMPLES = 150;
+
 function seekVideo(video: HTMLVideoElement, timeSec: number): Promise<void> {
   return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      cleanup();
+      reject(new Error("Video frame seek timed out (unsupported codec or corrupt stream)"));
+    }, 8000);
     const onSeeked = () => {
       cleanup();
       resolve();
@@ -717,6 +730,7 @@ function seekVideo(video: HTMLVideoElement, timeSec: number): Promise<void> {
       reject(new Error("Video seek failed"));
     };
     const cleanup = () => {
+      window.clearTimeout(timer);
       video.removeEventListener("seeked", onSeeked);
       video.removeEventListener("error", onError);
     };
@@ -736,7 +750,12 @@ export async function scanVideoForPerson(opts: {
   smartMultiCrop: boolean;
   onProgress: (done: number, total: number) => void;
   signal: AbortSignal;
-}): Promise<{ duration: number; timeline: VideoScanMatch[] }> {
+}): Promise<{
+  duration: number;
+  effectiveStepSec: number;
+  capped: boolean;
+  timeline: VideoScanMatch[];
+}> {
   const bundle = await getInferenceBundle();
   const targetBody = await encodeBodyBatch(bundle, opts.targetTensor, 1);
 
@@ -755,12 +774,23 @@ export async function scanVideoForPerson(opts: {
 
   await new Promise<void>((resolve, reject) => {
     video.onloadeddata = () => resolve();
-    video.onerror = () => reject(new Error("Could not load video file"));
+    video.onerror = () =>
+      reject(new Error("Could not decode video file. Use standard MP4 (H.264) or WebM."));
   });
 
-  const duration = Math.max(0.1, video.duration || 1);
+  if (!Number.isFinite(video.duration) || video.duration <= 0 || !video.videoWidth || !video.videoHeight) {
+    throw new Error("Unsupported or unreadable video stream metadata.");
+  }
+
+  const duration = Math.max(0.1, video.duration);
+  const rawSteps = Math.ceil(duration / Math.max(0.2, opts.stepSec));
+  const capped = rawSteps > MAX_VIDEO_SCAN_SAMPLES;
+  const effectiveStepSec = capped
+    ? Number((duration / MAX_VIDEO_SCAN_SAMPLES).toFixed(2))
+    : opts.stepSec;
+
   const timestamps: number[] = [];
-  for (let t = 0; t < duration - 0.05; t += opts.stepSec) {
+  for (let t = 0; t < duration - 0.05 && timestamps.length < MAX_VIDEO_SCAN_SAMPLES; t += effectiveStepSec) {
     timestamps.push(Number(t.toFixed(2)));
   }
   if (timestamps.length === 0) timestamps.push(0);
@@ -817,8 +847,8 @@ export async function scanVideoForPerson(opts: {
       }
     }
 
-    // Path B: Single-batch body Re-ID fallback only when no face was evaluated in this frame
-    if (!evaluatedWithFaces) {
+    // Path B: Motion + overlapping body Re-ID scan whenever no high-confidence face match was found
+    if (!evaluatedWithFaces || bestScore < 0.78) {
       let frameCrops = baseCrops;
       if (opts.smartMultiCrop) {
         motionPair.ctx.drawImage(video, 0, 0, motionW, motionH);
@@ -885,161 +915,5 @@ export async function scanVideoForPerson(opts: {
   }
 
   video.src = "";
-  return { duration, timeline };
-}
-
-function drawPedestrian(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  shirt: string,
-  pants: string,
-  h: number
-) {
-  const scale = h / 320;
-  ctx.save();
-  ctx.translate(cx, 0);
-  ctx.scale(scale, scale);
-
-  ctx.fillStyle = "rgba(0,0,0,0.2)";
-  ctx.beginPath();
-  ctx.ellipse(0, 294, 28, 8, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = "#e2c4a8";
-  ctx.beginPath();
-  ctx.arc(0, 46, 18, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = shirt;
-  ctx.fillRect(-26, 68, 52, 92);
-  ctx.fillRect(-38, 72, 10, 72);
-  ctx.fillRect(28, 72, 10, 72);
-
-  ctx.fillStyle = pants;
-  ctx.fillRect(-24, 162, 21, 122);
-  ctx.fillRect(3, 162, 21, 122);
-  ctx.restore();
-}
-
-function renderPedestrianCard(shirt: string, pants: string, bg: string, shiftX: number): string {
-  const c = document.createElement("canvas");
-  c.width = 120;
-  c.height = 320;
-  const ctx = c.getContext("2d")!;
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, c.width, c.height);
-  drawPedestrian(ctx, 60 + shiftX, shirt, pants, c.height);
-  return c.toDataURL("image/png");
-}
-
-export function createSyntheticTestPair(kind: "same" | "different"): {
-  viewA: string;
-  viewB: string;
-} {
-  if (kind === "same") {
-    return {
-      viewA: renderPedestrianCard("#2563eb", "#1e293b", "#cbd5e1", -4),
-      viewB: renderPedestrianCard("#2563eb", "#1e293b", "#94a3b8", 5),
-    };
-  }
-  return {
-    viewA: renderPedestrianCard("#dc2626", "#1e293b", "#cbd5e1", -3),
-    viewB: renderPedestrianCard("#16a34a", "#d97706", "#94a3b8", 4),
-  };
-}
-
-export function createSyntheticGalleryProbes(): {
-  queryUrl: string;
-  candidates: Array<{ id: string; label: string; imageUrl: string }>;
-} {
-  return {
-    queryUrl: renderPedestrianCard("#2563eb", "#1e293b", "#cbd5e1", -4),
-    candidates: [
-      {
-        id: "cand_0412",
-        label: "ID #0412",
-        imageUrl: renderPedestrianCard("#2563eb", "#1e293b", "#94a3b8", 5),
-      },
-      {
-        id: "cand_0189",
-        label: "ID #0189",
-        imageUrl: renderPedestrianCard("#2563eb", "#a16207", "#cbd5e1", 3),
-      },
-      {
-        id: "cand_0724",
-        label: "ID #0724",
-        imageUrl: renderPedestrianCard("#0f766e", "#38bdf8", "#e2e8f0", -2),
-      },
-      {
-        id: "cand_0951",
-        label: "ID #0951",
-        imageUrl: renderPedestrianCard("#9f1239", "#334155", "#94a3b8", 4),
-      },
-    ],
-  };
-}
-
-/**
- * Generates an in-browser 4-second synthetic WebM demo video (blue person in first half,
- * red/amber person in second half) + matching blue target photo for 1-click Video Search demo.
- */
-export async function createSyntheticDemoVideo(): Promise<{
-  targetImageUrl: string;
-  videoUrl: string;
-}> {
-  const targetCanvas = document.createElement("canvas");
-  targetCanvas.width = 120;
-  targetCanvas.height = 320;
-  const tCtx = targetCanvas.getContext("2d")!;
-  tCtx.fillStyle = "#cbd5e1";
-  tCtx.fillRect(0, 0, 120, 320);
-  drawPedestrian(tCtx, 60, "#2563eb", "#1e293b", 320);
-  const targetImageUrl = targetCanvas.toDataURL("image/png");
-
-  if (typeof MediaRecorder === "undefined") {
-    throw new Error("This browser cannot synthesize demo WebM videos — please upload your own MP4/WebM video.");
-  }
-
-  const canvas = document.createElement("canvas");
-  canvas.width = 480;
-  canvas.height = 320;
-  const ctx = canvas.getContext("2d")!;
-
-  const stream = canvas.captureStream(15);
-  const mimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp8")
-    ? "video/webm;codecs=vp8"
-    : "video/webm";
-  const recorder = new MediaRecorder(stream, { mimeType });
-  const chunks: BlobPart[] = [];
-  recorder.ondataavailable = (e) => {
-    if (e.data.size > 0) chunks.push(e.data);
-  };
-
-  const done = new Promise<string>((resolve) => {
-    recorder.onstop = () => {
-      const blob = new Blob(chunks, { type: "video/webm" });
-      resolve(URL.createObjectURL(blob));
-    };
-  });
-
-  recorder.start();
-  const totalFrames = 60; // 4 seconds at 15fps
-  for (let f = 0; f < totalFrames; f++) {
-    ctx.fillStyle = "#94a3b8";
-    ctx.fillRect(0, 0, 480, 320);
-    ctx.fillStyle = "#475569";
-    ctx.fillRect(0, 285, 480, 35);
-
-    if (f < 30) {
-      const x = 90 + (f / 30) * 180;
-      drawPedestrian(ctx, x, "#2563eb", "#1e293b", 320);
-    } else {
-      const x = 180 + ((f - 30) / 30) * 200;
-      drawPedestrian(ctx, x, "#dc2626", "#d97706", 320);
-    }
-    await new Promise((r) => setTimeout(r, 45));
-  }
-  recorder.stop();
-  const videoUrl = await done;
-  return { targetImageUrl, videoUrl };
+  return { duration, effectiveStepSec, capped, timeline };
 }

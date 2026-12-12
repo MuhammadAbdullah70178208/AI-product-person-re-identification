@@ -1,0 +1,16 @@
+.env
+.env.*
+**/.env*
+.vercel
+**/.vercel
+archive/
+test_samples/
+ml/
+__pycache__/
+*.pt
+*.npz
+*.pyc
+*.pdf
+web/node_modules/
+web/.next/
+web/out/

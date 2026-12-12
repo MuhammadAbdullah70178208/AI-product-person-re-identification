@@ -21,14 +21,14 @@ from pathlib import Path
 import numpy as np
 import onnx
 import onnxruntime as ort
-from onnxruntime.quantization import QuantType, quant_pre_process, quantize_dynamic
 from PIL import Image
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from dataset import IMG_HEIGHT, IMG_WIDTH, build_identity_splits, load_image_uint8
-from model import EfficientNetB0ReIDNet, MobileNetV3ReIDNet, count_parameters
+from dataset import IMG_HEIGHT, IMG_WIDTH, build_identity_splits, build_query_gallery_split, load_image_uint8
+from evaluate import compute_classification_metrics, evaluate_retrieval_mobilenet, save_evaluation_charts
+from model import MobileNetV3ReIDNet, count_parameters
 
 
 class IndexedImageCache:
@@ -45,9 +45,7 @@ class IndexedImageCache:
         return len(self.idx)
 
 
-def build_reid_model(backbone: str, pretrained: bool, num_classes: int, dropout_p: float = 0.25) -> nn.Module:
-    if backbone == "efficientnet_b0":
-        return EfficientNetB0ReIDNet(pretrained=pretrained, num_classes=num_classes, dropout_p=dropout_p)
+def build_reid_model(pretrained: bool, num_classes: int, dropout_p: float = 0.25) -> nn.Module:
     return MobileNetV3ReIDNet(pretrained=pretrained, num_classes=num_classes, dropout_p=dropout_p)
 
 
@@ -208,40 +206,17 @@ def evaluate_pairs_fast(
         )
     logits = torch.cat(logits_chunks, dim=0)
     labels_t = torch.from_numpy(lbl_arr.copy())
-    loss = float(F.cross_entropy(logits, labels_t).item())
+    loss = float(F.cross_entropy(logits, torch.from_numpy(lbl_arr.copy())).item())
     preds = logits.argmax(dim=1).numpy()
-
-    tp = int(((preds == 1) & (lbl_arr == 1)).sum())
-    fp = int(((preds == 1) & (lbl_arr == 0)).sum())
-    tn = int(((preds == 0) & (lbl_arr == 0)).sum())
-    fn = int(((preds == 0) & (lbl_arr == 1)).sum())
-    total = len(lbl_arr)
-    acc = (tp + tn) / max(1, total)
-    prec = tp / max(1, tp + fp)
-    rec = tp / max(1, tp + fn)
-    f1 = 2 * prec * rec / max(1e-9, prec + rec)
-    return {
-        "loss": round(loss, 5),
-        "accuracy": round(acc, 5),
-        "precision": round(prec, 5),
-        "recall": round(rec, 5),
-        "f1": round(f1, 5),
-        "tp": tp,
-        "fp": fp,
-        "tn": tn,
-        "fn": fn,
-        "samples": total,
-    }
+    return compute_classification_metrics(preds, lbl_arr, loss=loss)
 
 
 def export_onnx_model(
     state_dict: dict[str, torch.Tensor],
     onnx_output_path: Path,
-    quantize_linear: bool = False,
-    backbone: str = "mobilenet_v3",
 ) -> dict[str, float | str | int | bool]:
     onnx_output_path.parent.mkdir(parents=True, exist_ok=True)
-    export_core = build_reid_model(backbone, pretrained=False, num_classes=0, dropout_p=0.0)
+    export_core = build_reid_model(pretrained=False, num_classes=0, dropout_p=0.0)
     clean_sd = {k: v for k, v in state_dict.items() if not k.startswith("id_classifier.")}
     export_core.load_state_dict(clean_sd, strict=True)
     export_core.eval()
@@ -268,18 +243,7 @@ def export_onnx_model(
         onnx.save_model(proto, str(fp32_path), save_as_external_data=False)
         onnx.checker.check_model(proto)
         fp32_mb = round(fp32_path.stat().st_size / (1024 * 1024), 3)
-        if quantize_linear:
-            pp_path = Path(tmpdir) / "pp.onnx"
-            quant_pre_process(str(fp32_path), str(pp_path))
-            # Avoid corrupting depthwise MobileNetV3 Conv layers; quantize dense linear ops only
-            quantize_dynamic(
-                str(pp_path),
-                str(onnx_output_path),
-                weight_type=QuantType.QUInt8,
-                op_types_to_quantize=["MatMul", "Gemm"],
-            )
-        else:
-            onnx_output_path.write_bytes(fp32_path.read_bytes())
+        onnx_output_path.write_bytes(fp32_path.read_bytes())
 
     rng = np.random.default_rng(123)
     t1 = rng.standard_normal((2, 3, IMG_HEIGHT, IMG_WIDTH), dtype=np.float32)
@@ -292,7 +256,7 @@ def export_onnx_model(
         "onnx_path": str(onnx_output_path),
         "size_mb": round(onnx_output_path.stat().st_size / (1024 * 1024), 3),
         "fp32_size_mb": fp32_mb,
-        "quantized_int8": quantize_linear,
+        "quantized_int8": False,
         "max_abs_diff": float(np.max(np.abs(pt_out - ort_out))),
         "opset": 17,
     }
@@ -314,20 +278,12 @@ def evaluate_onnx_pairs(
         probs = sess.run(["probs"], {"img1": x1, "img2": x2})[0]
         preds.append(np.argmax(probs, axis=1))
     p = np.concatenate(preds)
-    tp = int(((p == 1) & (y == 1)).sum())
-    fp = int(((p == 1) & (y == 0)).sum())
-    tn = int(((p == 0) & (y == 0)).sum())
-    fn = int(((p == 0) & (y == 1)).sum())
-    total = len(y)
-    acc = (tp + tn) / max(1, total)
-    prec = tp / max(1, tp + fp)
-    rec = tp / max(1, tp + fn)
-    f1 = 2 * prec * rec / max(1e-9, prec + rec)
+    m = compute_classification_metrics(p, y)
     return {
-        "int8_test_accuracy": round(acc, 5),
-        "int8_test_precision": round(prec, 5),
-        "int8_test_recall": round(rec, 5),
-        "int8_test_f1": round(f1, 5),
+        "int8_test_accuracy": m["accuracy"],
+        "int8_test_precision": m["precision"],
+        "int8_test_recall": m["recall"],
+        "int8_test_f1": m["f1"],
     }
 
 
@@ -339,7 +295,6 @@ def main():
     parser.add_argument("--artifacts-dir", type=Path, default=Path("ml/artifacts"))
     parser.add_argument("--onnx-out", type=Path, default=Path("web/public/models/reid_ahmed2015.onnx"))
     parser.add_argument("--epochs", type=int, default=12)
-    parser.add_argument("--backbone", choices=["mobilenet_v3", "efficientnet_b0"], default="efficientnet_b0")
     parser.add_argument("--neg-weight", type=float, default=1.55)
     parser.add_argument("--p-ids", type=int, default=32)
     parser.add_argument("--k-imgs", type=int, default=4)
@@ -347,6 +302,8 @@ def main():
     parser.add_argument("--max-batches-per-epoch", type=int, default=0)
     parser.add_argument("--init-ckpt", type=Path, default=None)
     parser.add_argument("--cloth-change-prob", type=float, default=0.0)
+    parser.add_argument("--resume", action="store_true", help="Resume from last saved checkpoint if present")
+    parser.add_argument("--force", action="store_true", help="Retrain even if a finished checkpoint already exists")
     parser.add_argument("--report-out", type=Path, default=None)
     args = parser.parse_args()
 
@@ -413,7 +370,7 @@ def main():
     pid_to_cls = {pid: idx for idx, pid in enumerate(train_pids)}
     print(f"Loaded {len(image_cache)} unique images | Train IDs: {len(train_pids)} | Val pairs: {len(splits['val'])} | Test pairs: {len(splits['test'])}")
 
-    model = build_reid_model(args.backbone, pretrained=True, num_classes=len(train_pids), dropout_p=0.25).to(device)
+    model = build_reid_model(pretrained=True, num_classes=len(train_pids), dropout_p=0.25).to(device)
     if args.init_ckpt is not None and args.init_ckpt.exists():
         print(f"Initializing weights from {args.init_ckpt}...", flush=True)
         init_sd = torch.load(args.init_ckpt, map_location=device, weights_only=True)["model_state_dict"]
@@ -431,16 +388,41 @@ def main():
     py_rng = random.Random(args.seed)
     best_val_acc = -1.0
     args.artifacts_dir.mkdir(parents=True, exist_ok=True)
-    ckpt_name = (
-        f"best_{args.backbone}_cloth_reid.pt"
-        if args.cloth_change_prob > 0
-        else f"best_{args.backbone}_reid.pt"
-    )
+    ckpt_name = "best_mobilenet_cloth_reid.pt" if args.cloth_change_prob > 0 else "best_mobilenet_reid.pt"
     best_ckpt = args.artifacts_dir / ckpt_name
+    last_ckpt = args.artifacts_dir / "last_mobilenet_reid.pt"
+    config = {
+        "backbone": "mobilenet_v3",
+        "epochs": args.epochs,
+        "p_ids": args.p_ids,
+        "k_imgs": args.k_imgs,
+        "neg_weight": args.neg_weight,
+        "cloth_change_prob": args.cloth_change_prob,
+        "seed": args.seed,
+    }
+    (args.artifacts_dir / "training_config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
+
     pair_cls_w = torch.tensor([args.neg_weight, 1.0], dtype=torch.float32, device=device)
     history = []
+    start_epoch = 1
 
-    for epoch in range(1, args.epochs + 1):
+    if best_ckpt.exists() and not args.resume and not args.force:
+        print(f"Checkpoint already exists at {best_ckpt}. Pass --resume or --force to retrain.", flush=True)
+        return
+
+    if args.resume and last_ckpt.exists():
+        state = torch.load(last_ckpt, map_location=device, weights_only=False)
+        model.load_state_dict(state["model_state_dict"], strict=True)
+        if "optimizer_state_dict" in state:
+            optimizer.load_state_dict(state["optimizer_state_dict"])
+        if "scheduler_state_dict" in state:
+            scheduler.load_state_dict(state["scheduler_state_dict"])
+        best_val_acc = float(state.get("best_val_acc", -1.0))
+        history = list(state.get("history", []))
+        start_epoch = int(state.get("epoch", 0)) + 1
+        print(f"Resuming from epoch {start_epoch} (best_val_acc={best_val_acc:.4f})", flush=True)
+
+    for epoch in range(start_epoch, args.epochs + 1):
         ep_t0 = time.time()
         model.train()
         shuffled_pids = train_pids[:]
@@ -538,7 +520,19 @@ def main():
         )
         if val_m["accuracy"] > best_val_acc:
             best_val_acc = val_m["accuracy"]
-            torch.save({"model_state_dict": model.state_dict()}, best_ckpt)
+            torch.save({"model_state_dict": model.state_dict(), "epoch": epoch, "config": config}, best_ckpt)
+        torch.save(
+            {
+                "epoch": epoch,
+                "model_state_dict": model.state_dict(),
+                "optimizer_state_dict": optimizer.state_dict(),
+                "scheduler_state_dict": scheduler.state_dict(),
+                "best_val_acc": best_val_acc,
+                "history": history,
+                "config": config,
+            },
+            last_ckpt,
+        )
 
     best_sd = torch.load(best_ckpt, map_location=device, weights_only=True)["model_state_dict"]
     model.load_state_dict(best_sd)
@@ -606,28 +600,34 @@ def main():
         print(f"Calibration {cal_ep}/6 | val_acc={cal_val['accuracy']:.4f} | val_f1={cal_val['f1']:.4f}", flush=True)
         if cal_val["accuracy"] >= best_val_acc:
             best_val_acc = cal_val["accuracy"]
-            torch.save({"model_state_dict": model.state_dict()}, best_ckpt)
+            torch.save({"model_state_dict": model.state_dict(), "config": config}, best_ckpt)
 
     best_sd = torch.load(best_ckpt, map_location=device, weights_only=True)["model_state_dict"]
     model.load_state_dict(best_sd)
 
     test_metrics = evaluate_pairs_fast(model, splits["test"], image_cache, device)
+    queries, gallery = build_query_gallery_split(splits["test"], max_ids=0, seed=args.seed)
+    retrieval_metrics = evaluate_retrieval_mobilenet(model, queries, gallery, image_cache, device)
+    charts = save_evaluation_charts(
+        history,
+        test_metrics,
+        args.artifacts_dir / "charts",
+        mirror_dir=Path("web/public/evaluation"),
+    )
     print("PyTorch FP32 Test Metrics:", json.dumps(test_metrics, indent=2), flush=True)
+    print("Retrieval Metrics:", json.dumps(retrieval_metrics, indent=2), flush=True)
 
-    onnx_info = export_onnx_model(best_sd, args.onnx_out, quantize_linear=False, backbone=args.backbone)
+    onnx_info = export_onnx_model(best_sd, args.onnx_out)
     onnx_info.update(evaluate_onnx_pairs(args.onnx_out, splits["test"], image_cache))
 
     labeled_det_train_pairs = len(train_df) * 2
-    arch_label = (
-        "EfficientNetB0ReIDNet (ImageNet-1K + 5-Strip Part Embedding + Cosine Metric Head)"
-        if args.backbone == "efficientnet_b0"
-        else "MobileNetV3ReIDNet (ImageNet-1K + 5-Strip Part Embedding + Cosine Metric Head)"
-    )
+    arch_label = "MobileNetV3ReIDNet (ImageNet-1K + 5-Strip Part Embedding + Cosine Metric Head)"
     report = {
         "architecture": arch_label,
+        "config": config,
         "device": str(device),
         "total_seconds": round(time.time() - t0, 2),
-        "parameters": count_parameters(build_reid_model(args.backbone, pretrained=False, num_classes=0)),
+        "parameters": count_parameters(build_reid_model(pretrained=False, num_classes=0)),
         "splits": {
             "train": {
                 "pairs": labeled_det_train_pairs,
@@ -650,10 +650,15 @@ def main():
         "history": history,
         "best_val_accuracy": best_val_acc,
         "test_metrics": test_metrics,
+        "retrieval_metrics": retrieval_metrics,
+        "charts": charts,
         "onnx": onnx_info,
     }
     report_path = args.report_out if args.report_out is not None else (args.artifacts_dir / "training_report.json")
     report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    eval_mirror = Path("web/public/evaluation")
+    eval_mirror.mkdir(parents=True, exist_ok=True)
+    (eval_mirror / "evaluation_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print("TRAINING COMPLETE:", json.dumps({"test_metrics": test_metrics, "onnx": onnx_info}, indent=2), flush=True)
 
 

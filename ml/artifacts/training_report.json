@@ -62,7 +62,6 @@
   ],
   "best_val_accuracy": 0.93561,
   "test_metrics": {
-    "loss": 0.21407,
     "accuracy": 0.92299,
     "precision": 0.96316,
     "recall": 0.87962,
@@ -71,7 +70,8 @@
     "fp": 142,
     "tn": 4078,
     "fn": 508,
-    "samples": 8440
+    "samples": 8440,
+    "loss": 0.21407
   },
   "onnx": {
     "onnx_path": "ml\\artifacts\\reid_hp_test.onnx",
@@ -84,5 +84,20 @@
     "int8_test_precision": 0.96316,
     "int8_test_recall": 0.87962,
     "int8_test_f1": 0.91949
-  }
+  },
+  "retrieval_metrics": {
+    "rank1": 0.50676,
+    "rank5": 0.75,
+    "rank10": 0.85811,
+    "mAP": 0.49591,
+    "cosine_rank1": 0.50676,
+    "cosine_mAP": 0.48329,
+    "queries": 148,
+    "gallery_size": 725
+  },
+  "charts": [
+    "loss_curve.png",
+    "accuracy_curve.png",
+    "confusion_matrix.png"
+  ]
 }
