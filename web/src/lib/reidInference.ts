@@ -324,7 +324,7 @@ async function detectFacesSCRFD(
   bundle: InferenceBundle,
   detCanvasPair?: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D },
   alignCanvasPair?: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D },
-  minScore = 0.44
+  minScore = 0.5
 ): Promise<DetectedFace[]> {
   if (!bundle.faceDet || !bundle.faceRec) return [];
   const { srcW, srcH } = getSourceDims(source);
@@ -380,17 +380,20 @@ async function detectFacesSCRFD(
       const y2 = (cy + boxes[mi * 4 + 3] * h.stride) / sc;
       const bw = x2 - x1;
       const bh = y2 - y1;
-      if (Math.min(bw, bh) < 15 || bw / Math.max(1, bh) < 0.45 || bw / Math.max(1, bh) > 1.75) continue;
+      if (Math.min(bw, bh) < 20 || bw / Math.max(1, bh) < 0.45 || bw / Math.max(1, bh) > 1.75) continue;
 
       const srcKps = new Array<number>(10);
       for (let k = 0; k < 5; k++) {
         srcKps[k * 2] = sx + (cx + kps[mi * 10 + k * 2] * h.stride) / sc;
         srcKps[k * 2 + 1] = sy + (cy + kps[mi * 10 + k * 2 + 1] * h.stride) / sc;
       }
-      // Verify upright face landmark geometry (eyes above mouth corners)
+      // Reject extreme side-profile or collapsed landmarks where EdgeFace outputs degenerate origin vectors
+      const eyesDx = srcKps[2] - srcKps[0];
+      const mouthDx = srcKps[8] - srcKps[6];
       const eyesY = (srcKps[1] + srcKps[3]) * 0.5;
+      const noseY = srcKps[5];
       const mouthY = (srcKps[7] + srcKps[9]) * 0.5;
-      if (eyesY >= mouthY) continue;
+      if (eyesDx < 0.18 * bw || mouthDx < 0.12 * bw || eyesY >= noseY || noseY >= mouthY) continue;
       cands.push({ score, box: [x1, y1, x2, y2], kps: srcKps });
     }
   }
@@ -417,7 +420,8 @@ async function detectFacesSCRFD(
 
   const alignPair = alignCanvasPair ?? createReusableCanvas(FACE_ALIGN_SIZE, FACE_ALIGN_SIZE);
   const alignArea = FACE_ALIGN_SIZE * FACE_ALIGN_SIZE;
-  const recBatch = new Float32Array(kept.length * 3 * alignArea);
+  const alignedPatches: Float32Array[] = [];
+  const validKept: typeof kept = [];
 
   let dmX = 0;
   let dmY = 0;
@@ -426,7 +430,7 @@ async function detectFacesSCRFD(
     dmY += ry / 5;
   }
 
-  kept.forEach((f, idx) => {
+  kept.forEach((f) => {
     let smX = 0;
     let smY = 0;
     for (let k = 0; k < 5; k++) {
@@ -447,6 +451,7 @@ async function detectFacesSCRFD(
     }
     const a = numA / denom;
     const b = numB / denom;
+    if (a <= 0.05 || Math.abs(b) > Math.abs(a) * 0.9) return;
     const tx = dmX - (a * smX - b * smY);
     const ty = dmY - (b * smX + a * smY);
 
@@ -457,20 +462,37 @@ async function detectFacesSCRFD(
     alignPair.ctx.setTransform(1, 0, 0, 1, 0, 0);
 
     const { data: faceData } = alignPair.ctx.getImageData(0, 0, FACE_ALIGN_SIZE, FACE_ALIGN_SIZE);
-    const base = idx * 3 * alignArea;
+    let sumL = 0;
+    let sumL2 = 0;
     for (let p = 0; p < alignArea; p++) {
-      recBatch[base + p] = (faceData[p * 4] - 127.5) / 127.5;
-      recBatch[base + alignArea + p] = (faceData[p * 4 + 1] - 127.5) / 127.5;
-      recBatch[base + 2 * alignArea + p] = (faceData[p * 4 + 2] - 127.5) / 127.5;
+      const lum = 0.299 * faceData[p * 4] + 0.587 * faceData[p * 4 + 1] + 0.114 * faceData[p * 4 + 2];
+      sumL += lum;
+      sumL2 += lum * lum;
     }
+    const meanL = sumL / alignArea;
+    const stdL = Math.sqrt(Math.max(0, sumL2 / alignArea - meanL * meanL));
+    if (stdL < 20.0) return;
+
+    const patch = new Float32Array(3 * alignArea);
+    for (let p = 0; p < alignArea; p++) {
+      patch[p] = (faceData[p * 4] - 127.5) / 127.5;
+      patch[alignArea + p] = (faceData[p * 4 + 1] - 127.5) / 127.5;
+      patch[2 * alignArea + p] = (faceData[p * 4 + 2] - 127.5) / 127.5;
+    }
+    alignedPatches.push(patch);
+    validKept.push(f);
   });
 
+  if (validKept.length === 0) return [];
+  const recBatch = new Float32Array(validKept.length * 3 * alignArea);
+  alignedPatches.forEach((patch, idx) => recBatch.set(patch, idx * 3 * alignArea));
+
   const recOut = await bundle.faceRec.run({
-    input: new bundle.ort.Tensor("float32", recBatch, [kept.length, 3, FACE_ALIGN_SIZE, FACE_ALIGN_SIZE]),
+    input: new bundle.ort.Tensor("float32", recBatch, [validKept.length, 3, FACE_ALIGN_SIZE, FACE_ALIGN_SIZE]),
   });
   const allEmb = recOut.embedding.data as Float32Array;
 
-  return kept.map((f, idx) => {
+  return validKept.map((f, idx) => {
     const emb = l2Normalize(allEmb.subarray(idx * 512, (idx + 1) * 512));
     const nx1 = clamp01((sx + f.box[0]) / srcW, 0, 1);
     const ny1 = clamp01((sy + f.box[1]) / srcH, 0, 1);
@@ -493,7 +515,7 @@ export async function extractPrimaryFaceEmbedding(
     if (!bundle.faceDet || !bundle.faceRec) return null;
     const source =
       typeof sourceOrUrl === "string" ? await loadImageElement(sourceOrUrl) : sourceOrUrl;
-    let faces = await detectFacesSCRFD(source, crop, bundle, undefined, undefined, 0.44);
+    let faces = await detectFacesSCRFD(source, crop, bundle, undefined, undefined, 0.5);
     if (faces.length === 0) {
       const headZoom: CropBox = {
         x: crop.x + crop.w * 0.08,
@@ -501,7 +523,7 @@ export async function extractPrimaryFaceEmbedding(
         w: crop.w * 0.84,
         h: crop.h * 0.52,
       };
-      faces = await detectFacesSCRFD(source, headZoom, bundle, undefined, undefined, 0.4);
+      faces = await detectFacesSCRFD(source, headZoom, bundle, undefined, undefined, 0.46);
     }
     return faces.length > 0 ? faces[0].emb : null;
   } catch {
@@ -773,7 +795,7 @@ export async function scanVideoForPerson(opts: {
 
     // Path A: Fast face-guided detection + full-body box extraction
     if (targetFaceEmb && bundle.faceDet && bundle.faceRec) {
-      const faces = await detectFacesSCRFD(video, CROP_PRESETS.full, bundle, detPair, alignPair, 0.44);
+      const faces = await detectFacesSCRFD(video, CROP_PRESETS.full, bundle, detPair, alignPair, 0.5);
       if (faces.length > 0) {
         evaluatedWithFaces = true;
         const personBoxes = faces.map((f, idx) => buildPersonBoxFromFace(f.normBox, aspect, idx));
