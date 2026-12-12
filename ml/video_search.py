@@ -297,18 +297,38 @@ def search_person_in_video(
     g_p = np.stack([d.p for d in detections], axis=0)
     pair_scores, cos_scores = engine.score_against_query(q_e, q_g, q_p, g_e, g_g, g_p)
 
-    # Best detection per sampled frame
     best_by_frame: dict[int, tuple[int, float, float]] = {}
     for i, det in enumerate(detections):
+        bx, by, bw, bh = det.bbox
+        if bw < 24 or bh < 60 or bh < bw * 1.1:
+            continue
         sc = float(pair_scores[i])
         cs = float(cos_scores[i])
         prev = best_by_frame.get(det.frame_index)
         if prev is None or sc > prev[1]:
             best_by_frame[det.frame_index] = (i, sc, cs)
 
-    ranked = sorted(best_by_frame.values(), key=lambda x: -x[1])
-    if top_k > 0:
-        ranked = ranked[:top_k]
+    # Filter out flat/low-contrast background crops before ranking
+    cap_q = cv2.VideoCapture(str(video_path))
+    valid_ranked_pool: list[tuple[int, float, float]] = []
+    try:
+        for det_idx, sc, cs in sorted(best_by_frame.values(), key=lambda x: -x[1]):
+            det = detections[det_idx]
+            cap_q.set(cv2.CAP_PROP_POS_FRAMES, det.frame_index)
+            ok_q, fr_q = cap_q.read()
+            if not ok_q or fr_q is None:
+                continue
+            x, y, w, h = det.bbox
+            crop_q = fr_q[y : y + h, x : x + w]
+            if crop_q.size == 0 or float(np.std(cv2.cvtColor(crop_q, cv2.COLOR_BGR2GRAY))) < 18.0:
+                continue
+            valid_ranked_pool.append((det_idx, sc, cs))
+            if top_k > 0 and len(valid_ranked_pool) >= max(top_k, 16):
+                break
+    finally:
+        cap_q.release()
+
+    ranked = valid_ranked_pool[:top_k] if top_k > 0 else valid_ranked_pool
 
     if out_dir is not None:
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -317,18 +337,17 @@ def search_person_in_video(
     matches: list[SearchMatch] = []
     confirmed_count = 0
     potential_count = 0
+    min_cosine = 0.32
 
     try:
         for rank_idx, (det_idx, sc, cs) in enumerate(ranked, start=1):
             det = detections[det_idx]
-            if sc >= confirm_threshold:
-                status = "CONFIRMED_MATCH"
-                confirmed_count += 1
-            elif sc >= threshold:
+            # Body/clothing appearance alone never declares CONFIRMED_MATCH without facial verification
+            if sc >= threshold and cs >= min_cosine:
                 status = "POTENTIAL_MATCH"
                 potential_count += 1
             else:
-                status = "BELOW_THRESHOLD"
+                status = "NO_MATCH"
 
             frame_file: str | None = None
             crop_file: str | None = None
@@ -370,12 +389,36 @@ def search_person_in_video(
         if cap is not None:
             cap.release()
 
+    # Group contiguous potential hits within 3.0s into distinct tracklet events
+    pot_hits = sorted([m for m in matches if m.status in ("CONFIRMED_MATCH", "POTENTIAL_MATCH")], key=lambda m: m.timestamp_sec)
+    tracklets: list[dict[str, Any]] = []
+    for m in pot_hits:
+        if tracklets and m.timestamp_sec - tracklets[-1]["end_sec"] <= 3.0:
+            tr = tracklets[-1]
+            tr["end_sec"] = m.timestamp_sec
+            tr["frame_count"] += 1
+            if m.similarity > tr["peak_similarity"]:
+                tr["peak_similarity"] = m.similarity
+                tr["peak_sec"] = m.timestamp_sec
+        else:
+            tracklets.append(
+                {
+                    "start_sec": m.timestamp_sec,
+                    "end_sec": m.timestamp_sec,
+                    "peak_sec": m.timestamp_sec,
+                    "peak_similarity": m.similarity,
+                    "frame_count": 1,
+                    "status": m.status,
+                }
+            )
+
     result = {
         "video": video_meta,
         "query": {"path": str(query_path), "bbox": q_bbox, "detector": q_det},
-        "thresholds": {"potential": threshold, "confirmed": confirm_threshold},
+        "thresholds": {"potential": threshold, "min_cosine": min_cosine, "confirmed": confirm_threshold},
         "confirmed_matches": confirmed_count,
         "potential_matches": potential_count,
+        "tracklets": tracklets,
         "matches": [asdict(m) for m in matches],
     }
     if out_dir is not None:
@@ -390,8 +433,8 @@ def main():
     parser.add_argument("--encoder", type=Path, default=Path("web/public/models/reid_encoder.onnx"))
     parser.add_argument("--pair-head", type=Path, default=Path("web/public/models/reid_pair_head.onnx"))
     parser.add_argument("--interval-sec", type=float, default=1.0)
-    parser.add_argument("--threshold", type=float, default=0.50, help="Minimum score for Potential Match")
-    parser.add_argument("--confirm-threshold", type=float, default=0.78, help="Minimum score for Confirmed Match")
+    parser.add_argument("--threshold", type=float, default=0.72, help="Calibrated minimum PairHead score for Potential Match")
+    parser.add_argument("--confirm-threshold", type=float, default=0.85, help="Confirmed threshold (requires multi-cue face verification)")
     parser.add_argument("--top-k", type=int, default=8)
     parser.add_argument("--out-dir", type=Path, default=Path("ml/artifacts/video_search_out"))
     args = parser.parse_args()

@@ -87,6 +87,8 @@ export interface ReIDPrediction {
   probSame: number;
   isSamePerson: boolean;
   inferenceMs: number;
+  bodyCosine?: number;
+  faceVerified?: boolean;
 }
 
 export interface VideoScanMatch {
@@ -95,7 +97,26 @@ export interface VideoScanMatch {
   cropLabel: string;
   previewDataUrl: string;
   snapshotDataUrl: string;
+  bodyCosine?: number;
+  faceVerified?: boolean;
+  status?: "CONFIRMED" | "POTENTIAL" | "NO_MATCH";
 }
+
+export interface VideoTrackletEvent {
+  startSec: number;
+  endSec: number;
+  peakSec: number;
+  peakProb: number;
+  frameCount: number;
+  status: "CONFIRMED" | "POTENTIAL";
+  cropLabel: string;
+}
+
+export const CALIBRATED_PAIR_THRESHOLD = 0.72;
+export const CALIBRATED_PAIR_COSINE = 0.25;
+export const CALIBRATED_VIDEO_THRESHOLD = 0.72;
+export const CALIBRATED_VIDEO_COSINE = 0.32;
+export const CALIBRATED_FACE_CONFIRM_PROB = 0.72;
 
 export const CROP_PRESETS: Record<CropPreset, CropBox> = {
   full: { x: 0, y: 0, w: 1, h: 1, label: "Full" },
@@ -254,19 +275,40 @@ async function encodeBodyBatch(
   };
 }
 
+function computeTensorStdL(tensor: Float32Array, offset: number): number {
+  const area = MODEL_IMG_WIDTH * MODEL_IMG_HEIGHT;
+  let sumL = 0;
+  let sumL2 = 0;
+  for (let i = 0; i < area; i++) {
+    const r = (tensor[offset + i] + 1.0) * 127.5;
+    const g = (tensor[offset + area + i] + 1.0) * 127.5;
+    const b = (tensor[offset + 2 * area + i] + 1.0) * 127.5;
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    sumL += lum;
+    sumL2 += lum * lum;
+  }
+  const meanL = sumL / area;
+  return Math.sqrt(Math.max(0, sumL2 / area - meanL * meanL));
+}
+
 async function compareBodyBatch(
   bundle: InferenceBundle,
   target: EncodedBodyBatch,
   cands: EncodedBodyBatch
-): Promise<Float32Array> {
+): Promise<{ probs: Float32Array; cosines: Float32Array }> {
   const n = cands.batchSize;
   const e1 = new Float32Array(n * 576);
   const g1 = new Float32Array(n * 256);
   const p1 = new Float32Array(n * 320);
+  const cosines = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     e1.set(target.e.subarray(0, 576), i * 576);
     g1.set(target.g.subarray(0, 256), i * 256);
     p1.set(target.p.subarray(0, 320), i * 320);
+    let dot = 0;
+    const base = i * 576;
+    for (let d = 0; d < 576; d++) dot += target.e[d] * cands.e[base + d];
+    cosines[i] = dot;
   }
   const outs = await bundle.pairHead.run({
     e1: new bundle.ort.Tensor("float32", e1, [n, 576]),
@@ -276,12 +318,12 @@ async function compareBodyBatch(
     p1: new bundle.ort.Tensor("float32", p1, [n, 64, 5]),
     p2: new bundle.ort.Tensor("float32", cands.p, [n, 64, 5]),
   });
-  const probs = outs.probs.data as Float32Array;
-  const sameProbs = new Float32Array(n);
+  const rawProbs = outs.probs.data as Float32Array;
+  const probs = new Float32Array(n);
   for (let i = 0; i < n; i++) {
-    sameProbs[i] = Number(probs[i * 2 + 1]);
+    probs[i] = Number(rawProbs[i * 2 + 1]);
   }
-  return sameProbs;
+  return { probs, cosines };
 }
 
 function l2Normalize(vec: Float32Array): Float32Array {
@@ -573,17 +615,28 @@ export async function runPairInference(
     p: enc.p.subarray(320, 640),
     batchSize: 1,
   };
-  const bodyProbs = await compareBodyBatch(bundle, f1, f2);
+  const { probs: bodyProbs, cosines } = await compareBodyBatch(bundle, f1, f2);
   const probBody = Number(bodyProbs[0]);
+  const bodyCos = Number(cosines[0]);
   const probFace = faceEmb1 && faceEmb2 ? calibrateFaceCosine(cosineSimilarity(faceEmb1, faceEmb2)) : null;
-  const probSame = fuseBodyAndFaceScore(probBody, probFace);
+  const faceVerified = probFace !== null && probFace >= CALIBRATED_FACE_CONFIRM_PROB;
+  const rawFused = fuseBodyAndFaceScore(probBody, probFace);
+  // Reject appearance-only pair-head spikes when normalized embeddings disagree strongly
+  const probSame =
+    !faceVerified && probBody >= CALIBRATED_PAIR_THRESHOLD && bodyCos < CALIBRATED_PAIR_COSINE
+      ? Math.min(rawFused, 0.49)
+      : rawFused;
   const inferenceMs = performance.now() - start;
 
   return {
     probDifferent: 1 - probSame,
     probSame,
-    isSamePerson: probSame >= 0.5,
+    isSamePerson: faceVerified
+      ? probSame >= CALIBRATED_PAIR_THRESHOLD
+      : probSame >= CALIBRATED_PAIR_THRESHOLD && bodyCos >= CALIBRATED_PAIR_COSINE,
     inferenceMs,
+    bodyCosine: bodyCos,
+    faceVerified,
   };
 }
 
@@ -628,7 +681,9 @@ function buildVideoCandidateCrops(videoW: number, videoH: number, smartMultiCrop
     });
   }
 
-  crops.push(CROP_PRESETS.full);
+  if (aspect <= 1.05) {
+    crops.push(CROP_PRESETS.full);
+  }
   return crops;
 }
 
@@ -711,6 +766,55 @@ function detectMotionPersonCrops(
       label: `Motion #${idx + 1}`,
     };
   });
+}
+
+export function groupVideoTracklets(
+  timeline: VideoScanMatch[],
+  potentialThr = CALIBRATED_VIDEO_THRESHOLD,
+  maxGapSec = 3.0
+): VideoTrackletEvent[] {
+  const hits = timeline
+    .filter((m) => m.probSame >= potentialThr && m.status !== "NO_MATCH")
+    .sort((a, b) => a.timeSec - b.timeSec);
+  if (hits.length === 0) return [];
+
+  const events: VideoTrackletEvent[] = [];
+  let cur: VideoTrackletEvent = {
+    startSec: hits[0].timeSec,
+    endSec: hits[0].timeSec,
+    peakSec: hits[0].timeSec,
+    peakProb: hits[0].probSame,
+    frameCount: 1,
+    status: hits[0].status === "CONFIRMED" ? "CONFIRMED" : "POTENTIAL",
+    cropLabel: hits[0].cropLabel,
+  };
+
+  for (let i = 1; i < hits.length; i++) {
+    const h = hits[i];
+    if (h.timeSec - cur.endSec <= maxGapSec) {
+      cur.endSec = h.timeSec;
+      cur.frameCount += 1;
+      if (h.status === "CONFIRMED") cur.status = "CONFIRMED";
+      if (h.probSame > cur.peakProb) {
+        cur.peakProb = h.probSame;
+        cur.peakSec = h.timeSec;
+        cur.cropLabel = h.cropLabel;
+      }
+    } else {
+      events.push(cur);
+      cur = {
+        startSec: h.timeSec,
+        endSec: h.timeSec,
+        peakSec: h.timeSec,
+        peakProb: h.probSame,
+        frameCount: 1,
+        status: h.status === "CONFIRMED" ? "CONFIRMED" : "POTENTIAL",
+        cropLabel: h.cropLabel,
+      };
+    }
+  }
+  events.push(cur);
+  return events.sort((a, b) => b.peakProb - a.peakProb);
 }
 
 export const MAX_VIDEO_SCAN_SAMPLES = 150;
@@ -819,11 +923,13 @@ export async function scanVideoForPerson(opts: {
     await seekVideo(video, t);
 
     let bestScore = -1;
+    let bestCos = 0;
+    let bestFaceVerified = false;
     let bestCrop: CropBox | null = null;
     let bestFaceHighlight: CropBox | null = null;
     let evaluatedWithFaces = false;
 
-    // Path A: Fast face-guided detection + full-body box extraction
+    // Path A: Fast face-guided detection + full-body box extraction (enables multi-cue identity confirmation)
     if (targetFaceEmb && bundle.faceDet && bundle.faceRec) {
       const faces = await detectFacesSCRFD(video, CROP_PRESETS.full, bundle, detPair, alignPair, 0.5);
       if (faces.length > 0) {
@@ -834,12 +940,14 @@ export async function scanVideoForPerson(opts: {
           drawNormalizedTensor(video, box, workPair.canvas, workPair.ctx, packed, idx * area3);
         });
         const candBodies = await encodeBodyBatch(bundle, packed, personBoxes.length);
-        const bodyProbs = await compareBodyBatch(bundle, targetBody, candBodies);
+        const { probs: bodyProbs, cosines } = await compareBodyBatch(bundle, targetBody, candBodies);
         for (let idx = 0; idx < faces.length; idx++) {
           const probFace = calibrateFaceCosine(cosineSimilarity(targetFaceEmb, faces[idx].emb));
           const fused = fuseBodyAndFaceScore(Number(bodyProbs[idx]), probFace);
           if (fused > bestScore) {
             bestScore = fused;
+            bestCos = Number(cosines[idx]);
+            bestFaceVerified = probFace >= CALIBRATED_FACE_CONFIRM_PROB && fused >= CALIBRATED_VIDEO_THRESHOLD;
             bestCrop = personBoxes[idx];
             bestFaceHighlight = faces[idx].normBox;
           }
@@ -847,9 +955,9 @@ export async function scanVideoForPerson(opts: {
       }
     }
 
-    // Path B: Motion + overlapping body Re-ID scan whenever no high-confidence face match was found
-    if (!evaluatedWithFaces || bestScore < 0.78) {
-      let frameCrops = baseCrops;
+    // Path B: Motion + overlapping body Re-ID scan whenever no face-verified match was found
+    if (!bestFaceVerified) {
+      let rawCrops = baseCrops;
       if (opts.smartMultiCrop) {
         motionPair.ctx.drawImage(video, 0, 0, motionW, motionH);
         const currMotionData = new Uint8ClampedArray(
@@ -858,33 +966,58 @@ export async function scanVideoForPerson(opts: {
         if (prevMotionData) {
           const motionCrops = detectMotionPersonCrops(currMotionData, prevMotionData, motionW, motionH);
           if (motionCrops.length > 0) {
-            frameCrops = [...motionCrops, ...baseCrops];
+            rawCrops = [...motionCrops, ...baseCrops];
           }
         }
         prevMotionData = currMotionData;
       }
 
-      const packed = new Float32Array(frameCrops.length * area3);
-      frameCrops.forEach((crop, idx) => {
-        drawNormalizedTensor(video, crop, workPair.canvas, workPair.ctx, packed, idx * area3);
-      });
-      const candBodies = await encodeBodyBatch(bundle, packed, frameCrops.length);
-      const bodyProbs = await compareBodyBatch(bundle, targetBody, candBodies);
-      for (let idx = 0; idx < frameCrops.length; idx++) {
-        const p = Number(bodyProbs[idx]);
-        if (p > bestScore) {
-          bestScore = p;
-          bestCrop = frameCrops[idx];
-          bestFaceHighlight = null;
+      // Filter invalid/tiny/low-contrast background crops before running ONNX encoder
+      const validCrops: CropBox[] = [];
+      const validTensors: Float32Array[] = [];
+      for (const crop of rawCrops) {
+        const pxW = crop.w * video.videoWidth;
+        const pxH = crop.h * video.videoHeight;
+        if (pxW < 20 || pxH < 48 || (aspect >= 0.9 && pxH < pxW * 1.1)) continue;
+        const tBuf = new Float32Array(area3);
+        drawNormalizedTensor(video, crop, workPair.canvas, workPair.ctx, tBuf, 0);
+        if (computeTensorStdL(tBuf, 0) < 18.0) continue;
+        validCrops.push(crop);
+        validTensors.push(tBuf);
+      }
+
+      if (validCrops.length > 0) {
+        const packed = new Float32Array(validCrops.length * area3);
+        validTensors.forEach((buf, idx) => packed.set(buf, idx * area3));
+        const candBodies = await encodeBodyBatch(bundle, packed, validCrops.length);
+        const { probs: bodyProbs, cosines } = await compareBodyBatch(bundle, targetBody, candBodies);
+        for (let idx = 0; idx < validCrops.length; idx++) {
+          const rawP = Number(bodyProbs[idx]);
+          const cos = Number(cosines[idx]);
+          // Apply calibrated cosine gate: reject spurious pair-head spikes on unrelated clothing/backgrounds
+          const gatedP = cos >= CALIBRATED_VIDEO_COSINE ? rawP : Math.min(rawP, 0.49);
+          if (gatedP > bestScore) {
+            bestScore = gatedP;
+            bestCos = cos;
+            bestFaceVerified = false;
+            bestCrop = validCrops[idx];
+            bestFaceHighlight = null;
+          }
         }
       }
     }
 
     if (bestCrop) {
+      const status: "CONFIRMED" | "POTENTIAL" | "NO_MATCH" = bestFaceVerified
+        ? "CONFIRMED"
+        : bestScore >= CALIBRATED_VIDEO_THRESHOLD && bestCos >= CALIBRATED_VIDEO_COSINE
+        ? "POTENTIAL"
+        : "NO_MATCH";
       drawNormalizedTensor(video, bestCrop, workPair.canvas, workPair.ctx);
       snapPair.ctx.drawImage(video, 0, 0, snapPair.canvas.width, snapPair.canvas.height);
       if (bestCrop.w < 0.99 || bestCrop.h < 0.99) {
-        snapPair.ctx.strokeStyle = bestScore >= 0.5 ? "#10b981" : "#0ea5e9";
+        snapPair.ctx.strokeStyle =
+          status === "CONFIRMED" ? "#16a34a" : status === "POTENTIAL" ? "#0d9488" : "#64748b";
         snapPair.ctx.lineWidth = 2.5;
         snapPair.ctx.strokeRect(
           bestCrop.x * snapPair.canvas.width,
@@ -894,7 +1027,7 @@ export async function scanVideoForPerson(opts: {
         );
       }
       if (bestFaceHighlight) {
-        snapPair.ctx.strokeStyle = bestScore >= 0.5 ? "#22c55e" : "#f59e0b";
+        snapPair.ctx.strokeStyle = bestFaceVerified ? "#22c55e" : "#f59e0b";
         snapPair.ctx.lineWidth = 2;
         snapPair.ctx.strokeRect(
           bestFaceHighlight.x * snapPair.canvas.width,
@@ -909,6 +1042,9 @@ export async function scanVideoForPerson(opts: {
         cropLabel: bestCrop.label ?? "Full",
         previewDataUrl: workPair.canvas.toDataURL("image/png"),
         snapshotDataUrl: snapPair.canvas.toDataURL("image/jpeg", 0.72),
+        bodyCosine: Number(bestCos.toFixed(4)),
+        faceVerified: bestFaceVerified,
+        status,
       });
     }
     opts.onProgress(i + 1, timestamps.length);

@@ -43,8 +43,7 @@ export default function SimilarityScoreCard({
     );
   }
 
-  const conf = Math.max(result.probSame, result.probDifferent);
-  const isClose = conf < 0.65;
+  const isClose = !result.isSamePerson && result.probSame >= 0.5 && result.probSame < 0.72;
   const samePct = (result.probSame * 100).toFixed(1);
   const diffPct = (result.probDifferent * 100).toFixed(1);
 

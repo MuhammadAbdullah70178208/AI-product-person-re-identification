@@ -86,9 +86,9 @@ export default function RankedGalleryPanel({
           {sorted.map((item, idx) => {
             const isSelected = item.id === selectedId;
             const pred = item.prediction;
-            const conf = pred ? Math.max(pred.probSame, pred.probDifferent) : 0;
-            const isClose = pred !== null && conf < 0.65;
-            const isSame = pred !== null && pred.isSamePerson && !isClose;
+            const isClose =
+              pred !== null && !pred.isSamePerson && pred.probSame >= 0.5 && pred.probSame < 0.72;
+            const isSame = pred !== null && pred.isSamePerson;
 
             const scoreClass = !pred
               ? "text-on-surface-variant"

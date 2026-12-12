@@ -12,6 +12,8 @@ import {
 } from "@/data/reidArchitecture";
 import { downloadPhotoComparisonPdf, downloadVideoScanPdf } from "@/lib/pdfReport";
 import {
+  CALIBRATED_PAIR_THRESHOLD,
+  CALIBRATED_VIDEO_THRESHOLD,
   CROP_PRESETS,
   type CropPreset,
   extractPreprocessedTensor,
@@ -65,7 +67,7 @@ export default function ReIDStudio() {
   const targetVideoRef = useRef<HTMLVideoElement | null>(null);
   const [searchVideoUrl, setSearchVideoUrl] = useState<string | null>(null);
   const [stepSec, setStepSec] = useState<number>(1);
-  const [matchThreshold, setMatchThreshold] = useState<number>(0.5);
+  const [matchThreshold, setMatchThreshold] = useState<number>(CALIBRATED_VIDEO_THRESHOLD);
   const [smartMultiCrop, setSmartMultiCrop] = useState<boolean>(true);
   const [scanning, setScanning] = useState<boolean>(false);
   const [scanProgress, setScanProgress] = useState<{ done: number; total: number } | null>(null);
@@ -753,7 +755,7 @@ export default function ReIDStudio() {
   const monitorStats = useMemo(() => {
     const total = history.length;
     const sameRate =
-      total > 0 ? history.filter((h) => h.probSame >= 0.5).length / total : null;
+      total > 0 ? history.filter((h) => h.probSame >= CALIBRATED_PAIR_THRESHOLD).length / total : null;
     const avgMs =
       total > 0
         ? Math.round(history.reduce((s, h) => s + h.inferenceMs, 0) / total)
@@ -771,8 +773,11 @@ export default function ReIDStudio() {
   const setLeftSlot = swapped ? setSlotB : setSlotA;
   const setRightSlot = swapped ? setSlotA : setSlotB;
 
-  const conf = result ? Math.max(result.probSame, result.probDifferent) : 0;
-  const isCloseCall = result !== null && conf < 0.65;
+  const isCloseCall =
+    result !== null &&
+    !result.isSamePerson &&
+    result.probSame >= 0.5 &&
+    result.probSame < CALIBRATED_PAIR_THRESHOLD;
   const topVerdictText = !result
     ? "READY"
     : isCloseCall

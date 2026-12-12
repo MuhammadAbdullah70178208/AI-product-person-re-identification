@@ -80,7 +80,7 @@ export async function downloadPhotoComparisonPdf(input: PhotoReportInput): Promi
   drawReportHeader(doc, pageW, "Abdullah Re-ID — Photo / Frame Report", now);
 
   const conf = Math.max(input.result.probSame, input.result.probDifferent);
-  const isClose = conf < 0.65;
+  const isClose = !input.result.isSamePerson && input.result.probSame >= 0.5 && input.result.probSame < 0.72;
   const verdictBg: [number, number, number] = isClose
     ? [254, 243, 199]
     : input.result.isSamePerson
@@ -251,7 +251,7 @@ export async function downloadVideoScanPdf(input: VideoReportInput): Promise<voi
 
   drawReportHeader(doc, pageW, "Abdullah Re-ID — Video Search Report", now);
 
-  const matchingFrames = input.timeline.filter((m) => m.probSame >= 0.5);
+  const matchingFrames = input.timeline.filter((m) => m.probSame >= 0.72 && m.status !== "NO_MATCH");
   const sorted = [...input.timeline].sort((a, b) => b.probSame - a.probSame);
   const best = sorted[0];
 
@@ -287,10 +287,10 @@ export async function downloadVideoScanPdf(input: VideoReportInput): Promise<voi
     65,
     57
   );
-  doc.text(`Matching Timestamps (>= 50%): ${matchingFrames.length} of ${input.timeline.length}`, 65, 64);
+  doc.text(`Matching Timestamps (>= 72%): ${matchingFrames.length} of ${input.timeline.length}`, 65, 64);
   if (best) {
     doc.setFont("helvetica", "bold");
-    doc.setTextColor(best.probSame >= 0.5 ? 6 : 153, best.probSame >= 0.5 ? 95 : 27, best.probSame >= 0.5 ? 70 : 27);
+    doc.setTextColor(best.probSame >= 0.72 ? 6 : 153, best.probSame >= 0.72 ? 95 : 27, best.probSame >= 0.72 ? 70 : 27);
     doc.text(
       `Peak Match: ${(best.probSame * 100).toFixed(1)}% at ${formatSec(best.timeSec)} (Region: ${best.cropLabel})`,
       65,
@@ -310,7 +310,7 @@ export async function downloadVideoScanPdf(input: VideoReportInput): Promise<voi
     const row = Math.floor(idx / 3);
     const x = 14 + col * 62;
     const y = 93 + row * 48;
-    const isMatch = m.probSame >= 0.5;
+    const isMatch = m.probSame >= 0.72 && m.status !== "NO_MATCH";
     doc.setDrawColor(isMatch ? 16 : 203, isMatch ? 185 : 213, isMatch ? 129 : 225);
     doc.setFillColor(isMatch ? 236 : 248, isMatch ? 253 : 250, isMatch ? 245 : 252);
     doc.roundedRect(x, y, 58, 43, 2, 2, "FD");
