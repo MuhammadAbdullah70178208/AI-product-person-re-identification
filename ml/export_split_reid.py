@@ -5,6 +5,7 @@ browser WASM video/gallery scanning encodes each target/crop once in batches.
 
 from __future__ import annotations
 
+import argparse
 from pathlib import Path
 import numpy as np
 import onnx
@@ -12,7 +13,7 @@ import onnxruntime as ort
 import torch
 import torch.nn as nn
 
-from model import MobileNetV3ReIDNet
+from model import EfficientNetB0ReIDNet, MobileNetV3ReIDNet
 
 
 class EncoderOnly(nn.Module):
@@ -43,12 +44,20 @@ class PairHeadOnly(nn.Module):
 
 
 def main():
-    ckpt_path = Path("ml/artifacts/best_mobilenet_reid.pt")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--backbone", choices=["mobilenet_v3", "efficientnet_b0"], default="efficientnet_b0")
+    parser.add_argument("--ckpt", type=Path, default=Path("ml/artifacts/best_efficientnet_b0_reid.pt"))
+    args = parser.parse_args()
+
     out_dir = Path("web/public/models")
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    sd = torch.load(ckpt_path, map_location="cpu", weights_only=True)["model_state_dict"]
-    core = MobileNetV3ReIDNet(pretrained=False, num_classes=0)
+    sd = torch.load(args.ckpt, map_location="cpu", weights_only=True)["model_state_dict"]
+    core = (
+        EfficientNetB0ReIDNet(pretrained=False, num_classes=0)
+        if args.backbone == "efficientnet_b0"
+        else MobileNetV3ReIDNet(pretrained=False, num_classes=0)
+    )
     core.load_state_dict({k: v for k, v in sd.items() if not k.startswith("id_classifier.")}, strict=True)
     core.eval()
 

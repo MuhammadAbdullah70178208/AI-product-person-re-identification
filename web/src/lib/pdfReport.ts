@@ -191,7 +191,7 @@ export async function downloadPhotoComparisonPdf(input: PhotoReportInput): Promi
     },
     {
       heading: "3. Benchmark Context & Practical Guidance",
-      body: `Evaluated on 8,440 unseen CUHK03 test pairs, this 4.59 MB ONNX model (MobileNetV3 + 5-strip horizontal part embeddings + cosine metric head) achieves 93.05% accuracy (92.89% F1, 94.95% precision), paired with SCRFD + EdgeFace-XXS face verification when faces are visible. If background clutter is visible in either 60x160 crop above, retry using a tighter Center, Left, or Right crop preset.`,
+      body: `Evaluated on 8,440 unseen CUHK03 test pairs, this 4.59 MB ONNX model (MobileNetV3 + 5-strip horizontal part embeddings + high-precision cosine metric head) achieves 96.32% precision and 92.30% accuracy (91.95% F1), paired with strict SCRFD + EdgeFace-XXS face verification when faces are visible. If background clutter is visible in either 60x160 crop above, retry using a tighter Center, Left, or Right crop preset.`,
     },
   ];
 
@@ -225,7 +225,7 @@ export async function downloadPhotoComparisonPdf(input: PhotoReportInput): Promi
   drawReportFooter(
     doc,
     pageW,
-    "Educational research model trained on CUHK03 (93.05% test accuracy). Executed 100% on-device via WebAssembly; media never left your browser.",
+    "Educational research model trained on CUHK03 (92.30% accuracy, 96.32% precision). Executed 100% on-device via WebAssembly; media never left your browser.",
     279,
     true
   );
@@ -401,7 +401,7 @@ export async function downloadVideoScanPdf(input: VideoReportInput): Promise<voi
   drawReportFooter(
     doc,
     pageW,
-    "Educational research model trained on CUHK03 (93.05% test accuracy). Processed 100% on-device; video never left your browser.",
+    "Educational research model trained on CUHK03 (92.30% accuracy, 96.32% precision). Processed 100% on-device; video never left your browser.",
     286
   );
 

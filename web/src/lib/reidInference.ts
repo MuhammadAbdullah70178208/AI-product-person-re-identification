@@ -293,13 +293,17 @@ function cosineSimilarity(a: Float32Array, b: Float32Array): number {
 }
 
 function calibrateFaceCosine(cos: number): number {
-  return 1 / (1 + Math.exp(-13.0 * (cos - 0.32)));
+  // Strict EdgeFace calibration (center=0.45): rejects 0.25-0.40 lookalikes well below 50%
+  return 1 / (1 + Math.exp(-14.0 * (cos - 0.45)));
 }
 
 function fuseBodyAndFaceScore(probBody: number, probFace: number | null): number {
   if (probFace === null) return probBody;
-  if (probFace >= 0.5) {
-    return Math.max(probFace, 0.85 * probFace + 0.15 * probBody);
+  if (probFace >= 0.8) {
+    return Math.max(probFace, 0.88 * probFace + 0.12 * probBody);
+  }
+  if (probFace >= 0.45) {
+    return 0.6 * probFace + 0.4 * probBody;
   }
   return 0.85 * probFace + 0.15 * probBody;
 }
@@ -320,7 +324,7 @@ async function detectFacesSCRFD(
   bundle: InferenceBundle,
   detCanvasPair?: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D },
   alignCanvasPair?: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D },
-  minScore = 0.36
+  minScore = 0.44
 ): Promise<DetectedFace[]> {
   if (!bundle.faceDet || !bundle.faceRec) return [];
   const { srcW, srcH } = getSourceDims(source);
@@ -376,7 +380,7 @@ async function detectFacesSCRFD(
       const y2 = (cy + boxes[mi * 4 + 3] * h.stride) / sc;
       const bw = x2 - x1;
       const bh = y2 - y1;
-      if (Math.min(bw, bh) < 10 || bw / Math.max(1, bh) < 0.45 || bw / Math.max(1, bh) > 1.75) continue;
+      if (Math.min(bw, bh) < 15 || bw / Math.max(1, bh) < 0.45 || bw / Math.max(1, bh) > 1.75) continue;
 
       const srcKps = new Array<number>(10);
       for (let k = 0; k < 5; k++) {
@@ -489,7 +493,7 @@ export async function extractPrimaryFaceEmbedding(
     if (!bundle.faceDet || !bundle.faceRec) return null;
     const source =
       typeof sourceOrUrl === "string" ? await loadImageElement(sourceOrUrl) : sourceOrUrl;
-    let faces = await detectFacesSCRFD(source, crop, bundle, undefined, undefined, 0.36);
+    let faces = await detectFacesSCRFD(source, crop, bundle, undefined, undefined, 0.44);
     if (faces.length === 0) {
       const headZoom: CropBox = {
         x: crop.x + crop.w * 0.08,
@@ -497,7 +501,7 @@ export async function extractPrimaryFaceEmbedding(
         w: crop.w * 0.84,
         h: crop.h * 0.52,
       };
-      faces = await detectFacesSCRFD(source, headZoom, bundle, undefined, undefined, 0.34);
+      faces = await detectFacesSCRFD(source, headZoom, bundle, undefined, undefined, 0.4);
     }
     return faces.length > 0 ? faces[0].emb : null;
   } catch {
@@ -769,7 +773,7 @@ export async function scanVideoForPerson(opts: {
 
     // Path A: Fast face-guided detection + full-body box extraction
     if (targetFaceEmb && bundle.faceDet && bundle.faceRec) {
-      const faces = await detectFacesSCRFD(video, CROP_PRESETS.full, bundle, detPair, alignPair, 0.36);
+      const faces = await detectFacesSCRFD(video, CROP_PRESETS.full, bundle, detPair, alignPair, 0.44);
       if (faces.length > 0) {
         evaluatedWithFaces = true;
         const personBoxes = faces.map((f, idx) => buildPersonBoxFromFace(f.normBox, aspect, idx));

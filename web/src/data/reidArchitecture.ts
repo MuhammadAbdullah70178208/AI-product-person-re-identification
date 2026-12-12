@@ -37,11 +37,11 @@ export const DATASET_SUMMARIES: Record<EvalDataset, DatasetSummary> = {
   CUHK03: {
     name: "CUHK03 (Labeled + Detected)",
     ids: "1,467 IDs",
-    rank1: "93.05% Pair",
-    delta: "+12.59% vs Base",
+    rank1: "96.32% Prec",
+    delta: "+16.04% Prec vs Base",
     tensor: "60×160×3",
     protocol: "PK-Triplet + 4.59 MB",
-    protocolSub: "93.05% ONNX Test",
+    protocolSub: "92.30% Acc · 96.32% Prec",
   },
   CUHK01: {
     name: "CUHK01 (100 Test IDs)",

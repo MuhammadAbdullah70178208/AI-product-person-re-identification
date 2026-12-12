@@ -9,8 +9,8 @@ export async function GET() {
       parameters: 1188002,
       quantization: "FP32",
       inputShape: [1, 3, 160, 60],
-      testAccuracy: 0.93045,
-      testF1: 0.92894,
+      testAccuracy: 0.92299,
+      testF1: 0.91949,
     },
   });
 }

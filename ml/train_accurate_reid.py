@@ -28,11 +28,31 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from dataset import IMG_HEIGHT, IMG_WIDTH, build_identity_splits, load_image_uint8
-from model import MobileNetV3ReIDNet, count_parameters
+from model import EfficientNetB0ReIDNet, MobileNetV3ReIDNet, count_parameters
+
+
+class IndexedImageCache:
+    """Memory-lean indexed view over cached uint8 image stack."""
+
+    def __init__(self, names: np.ndarray, images: np.ndarray):
+        self.idx = {str(k): i for i, k in enumerate(names)}
+        self.images = images
+
+    def __getitem__(self, key: str) -> np.ndarray:
+        return self.images[self.idx[key]]
+
+    def __len__(self) -> int:
+        return len(self.idx)
+
+
+def build_reid_model(backbone: str, pretrained: bool, num_classes: int, dropout_p: float = 0.25) -> nn.Module:
+    if backbone == "efficientnet_b0":
+        return EfficientNetB0ReIDNet(pretrained=pretrained, num_classes=num_classes, dropout_p=dropout_p)
+    return MobileNetV3ReIDNet(pretrained=pretrained, num_classes=num_classes, dropout_p=dropout_p)
 
 
 class PairwiseInferWrapper(nn.Module):
-    def __init__(self, core: MobileNetV3ReIDNet):
+    def __init__(self, core: nn.Module):
         super().__init__()
         self.core = core
 
@@ -218,9 +238,10 @@ def export_onnx_model(
     state_dict: dict[str, torch.Tensor],
     onnx_output_path: Path,
     quantize_linear: bool = False,
+    backbone: str = "mobilenet_v3",
 ) -> dict[str, float | str | int | bool]:
     onnx_output_path.parent.mkdir(parents=True, exist_ok=True)
-    export_core = MobileNetV3ReIDNet(pretrained=False, num_classes=0, dropout_p=0.0)
+    export_core = build_reid_model(backbone, pretrained=False, num_classes=0, dropout_p=0.0)
     clean_sd = {k: v for k, v in state_dict.items() if not k.startswith("id_classifier.")}
     export_core.load_state_dict(clean_sd, strict=True)
     export_core.eval()
@@ -318,6 +339,8 @@ def main():
     parser.add_argument("--artifacts-dir", type=Path, default=Path("ml/artifacts"))
     parser.add_argument("--onnx-out", type=Path, default=Path("web/public/models/reid_ahmed2015.onnx"))
     parser.add_argument("--epochs", type=int, default=12)
+    parser.add_argument("--backbone", choices=["mobilenet_v3", "efficientnet_b0"], default="efficientnet_b0")
+    parser.add_argument("--neg-weight", type=float, default=1.55)
     parser.add_argument("--p-ids", type=int, default=32)
     parser.add_argument("--k-imgs", type=int, default=4)
     parser.add_argument("--seed", type=int, default=42)
@@ -375,23 +398,22 @@ def main():
     cache_npz = args.artifacts_dir / "cache_cuhk03_full.npz"
     if cache_npz.exists():
         print(f"Loading cached tensors from {cache_npz}...", flush=True)
-        npz = np.load(cache_npz, allow_pickle=False)
-        names_arr, imgs_arr = npz["names"], npz["images"]
-        image_cache: dict[str, np.ndarray] = {str(k): imgs_arr[i] for i, k in enumerate(names_arr)}
+        with np.load(cache_npz, allow_pickle=False) as npz:
+            image_cache = IndexedImageCache(npz["names"], npz["images"])
     else:
         print(f"Preloading {len(to_load)} PNGs with 8 threads...", flush=True)
         with ThreadPoolExecutor(max_workers=8) as ex:
             loaded = list(ex.map(lambda item: load_image_uint8(item[1]), to_load))
-        names_list = [k for k, _ in to_load]
+        names_list = np.array([k for k, _ in to_load])
         imgs_stack = np.stack(loaded, axis=0)
-        np.savez(cache_npz, names=np.array(names_list), images=imgs_stack)
-        image_cache = {k: imgs_stack[i] for i, k in enumerate(names_list)}
+        np.savez(cache_npz, names=names_list, images=imgs_stack)
+        image_cache = IndexedImageCache(names_list, imgs_stack)
 
     train_pids = sorted(train_imgs_by_id.keys())
     pid_to_cls = {pid: idx for idx, pid in enumerate(train_pids)}
     print(f"Loaded {len(image_cache)} unique images | Train IDs: {len(train_pids)} | Val pairs: {len(splits['val'])} | Test pairs: {len(splits['test'])}")
 
-    model = MobileNetV3ReIDNet(pretrained=True, num_classes=len(train_pids), dropout_p=0.25).to(device)
+    model = build_reid_model(args.backbone, pretrained=True, num_classes=len(train_pids), dropout_p=0.25).to(device)
     if args.init_ckpt is not None and args.init_ckpt.exists():
         print(f"Initializing weights from {args.init_ckpt}...", flush=True)
         init_sd = torch.load(args.init_ckpt, map_location=device, weights_only=True)["model_state_dict"]
@@ -400,7 +422,7 @@ def main():
     head_params = [p for n, p in model.named_parameters() if not n.startswith("features.")]
     lr_scale = 0.5 if args.init_ckpt is not None else 1.0
     optimizer = torch.optim.AdamW(
-        [{"params": backbone_params, "lr": 2.5e-4 * lr_scale}, {"params": head_params, "lr": 8e-4 * lr_scale}],
+        [{"params": backbone_params, "lr": 2.5e-4 * lr_scale}, {"params": head_params, "lr": 9e-4 * lr_scale}],
         weight_decay=5e-4,
     )
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, args.epochs), eta_min=2e-5)
@@ -410,11 +432,12 @@ def main():
     best_val_acc = -1.0
     args.artifacts_dir.mkdir(parents=True, exist_ok=True)
     ckpt_name = (
-        "best_mobilenet_cloth_reid.pt"
+        f"best_{args.backbone}_cloth_reid.pt"
         if args.cloth_change_prob > 0
-        else ("best_mobilenet_reid_v2.pt" if args.init_ckpt is not None else "best_mobilenet_reid.pt")
+        else f"best_{args.backbone}_reid.pt"
     )
     best_ckpt = args.artifacts_dir / ckpt_name
+    pair_cls_w = torch.tensor([args.neg_weight, 1.0], dtype=torch.float32, device=device)
     history = []
 
     for epoch in range(1, args.epochs + 1):
@@ -467,7 +490,7 @@ def main():
                 neg_i, neg_j = torch.where(neg_mask)
                 neg_scores = sim_mat[neg_i, neg_j]
                 n_pos = len(pos_i)
-                n_hard = min(len(neg_i), n_pos // 2)
+                n_hard = min(len(neg_i), (n_pos * 3) // 4)
                 hard_idx = torch.topk(neg_scores, k=n_hard).indices
                 rand_idx = torch.randperm(len(neg_i), device=device)[: min(len(neg_i), n_pos - n_hard)]
                 sel_neg = torch.cat([hard_idx, rand_idx], dim=0)
@@ -485,7 +508,7 @@ def main():
             pair_logits = model.compare_embeddings(
                 norm_emb[pair_a], norm_emb[pair_b], g_norm[pair_a], g_norm[pair_b], p_norm[pair_a], p_norm[pair_b]
             )
-            loss_pair = F.cross_entropy(pair_logits, pair_y)
+            loss_pair = F.cross_entropy(pair_logits, pair_y, weight=pair_cls_w)
 
             loss = 0.25 * loss_id + loss_tri + 2.0 * loss_pair
             loss.backward()
@@ -574,7 +597,7 @@ def main():
                 p2_all[idx].to(device),
             )
             tgt = y_all[idx].to(device)
-            ce = F.cross_entropy(logits_c, tgt, reduction="none")
+            ce = F.cross_entropy(logits_c, tgt, weight=pair_cls_w, reduction="none")
             pt = torch.softmax(logits_c, dim=1).gather(1, tgt.unsqueeze(1)).squeeze(1).detach()
             focal_w = (1.0 - pt).pow(1.5) + 0.15
             (ce * focal_w).mean().backward()
@@ -591,15 +614,20 @@ def main():
     test_metrics = evaluate_pairs_fast(model, splits["test"], image_cache, device)
     print("PyTorch FP32 Test Metrics:", json.dumps(test_metrics, indent=2), flush=True)
 
-    onnx_info = export_onnx_model(best_sd, args.onnx_out, quantize_linear=False)
+    onnx_info = export_onnx_model(best_sd, args.onnx_out, quantize_linear=False, backbone=args.backbone)
     onnx_info.update(evaluate_onnx_pairs(args.onnx_out, splits["test"], image_cache))
 
     labeled_det_train_pairs = len(train_df) * 2
+    arch_label = (
+        "EfficientNetB0ReIDNet (ImageNet-1K + 5-Strip Part Embedding + Cosine Metric Head)"
+        if args.backbone == "efficientnet_b0"
+        else "MobileNetV3ReIDNet (ImageNet-1K + 5-Strip Part Embedding + Cosine Metric Head)"
+    )
     report = {
-        "architecture": "MobileNetV3ReIDNet (ImageNet-1K + 5-Strip Part Embedding + Cosine Metric Head)",
+        "architecture": arch_label,
         "device": str(device),
         "total_seconds": round(time.time() - t0, 2),
-        "parameters": count_parameters(MobileNetV3ReIDNet(pretrained=False, num_classes=0)),
+        "parameters": count_parameters(build_reid_model(args.backbone, pretrained=False, num_classes=0)),
         "splits": {
             "train": {
                 "pairs": labeled_det_train_pairs,

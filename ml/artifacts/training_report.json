@@ -1,7 +1,7 @@
 {
   "architecture": "MobileNetV3ReIDNet (ImageNet-1K + 5-Strip Part Embedding + Cosine Metric Head)",
   "device": "cpu",
-  "total_seconds": 494.4,
+  "total_seconds": 411.34,
   "parameters": 1188002,
   "splits": {
     "train": {
@@ -25,73 +25,64 @@
   "history": [
     {
       "epoch": 1,
-      "train_loss": 3.20066,
-      "train_accuracy": 0.67115,
-      "val_loss": 0.20005,
-      "val_accuracy": 0.92948,
-      "val_f1": 0.92657,
-      "seconds": 79.38
+      "train_loss": 2.95384,
+      "train_accuracy": 0.72099,
+      "val_loss": 0.25513,
+      "val_accuracy": 0.89085,
+      "val_f1": 0.87898,
+      "seconds": 82.25
     },
     {
       "epoch": 2,
-      "train_loss": 2.98711,
-      "train_accuracy": 0.68627,
-      "val_loss": 0.21843,
-      "val_accuracy": 0.92961,
-      "val_f1": 0.92692,
-      "seconds": 67.94
+      "train_loss": 2.90227,
+      "train_accuracy": 0.72229,
+      "val_loss": 0.25343,
+      "val_accuracy": 0.89367,
+      "val_f1": 0.88244,
+      "seconds": 72.15
     },
     {
       "epoch": 3,
-      "train_loss": 2.84517,
-      "train_accuracy": 0.69661,
-      "val_loss": 0.22712,
-      "val_accuracy": 0.93083,
-      "val_f1": 0.92817,
-      "seconds": 65.16
+      "train_loss": 2.84341,
+      "train_accuracy": 0.72266,
+      "val_loss": 0.25959,
+      "val_accuracy": 0.88472,
+      "val_f1": 0.87088,
+      "seconds": 67.89
     },
     {
       "epoch": 4,
-      "train_loss": 2.78211,
-      "train_accuracy": 0.70327,
-      "val_loss": 0.2308,
-      "val_accuracy": 0.92899,
-      "val_f1": 0.92606,
-      "seconds": 63.77
-    },
-    {
-      "epoch": 5,
-      "train_loss": 2.76328,
-      "train_accuracy": 0.70284,
-      "val_loss": 0.22997,
-      "val_accuracy": 0.92973,
-      "val_f1": 0.92679,
-      "seconds": 82.1
+      "train_loss": 2.86523,
+      "train_accuracy": 0.7126,
+      "val_loss": 0.25955,
+      "val_accuracy": 0.88644,
+      "val_f1": 0.87301,
+      "seconds": 68.04
     }
   ],
-  "best_val_accuracy": 0.93978,
+  "best_val_accuracy": 0.93561,
   "test_metrics": {
-    "loss": 0.22154,
-    "accuracy": 0.93045,
-    "precision": 0.94952,
-    "recall": 0.90924,
-    "f1": 0.92894,
-    "tp": 3837,
-    "fp": 204,
-    "tn": 4016,
-    "fn": 383,
+    "loss": 0.21407,
+    "accuracy": 0.92299,
+    "precision": 0.96316,
+    "recall": 0.87962,
+    "f1": 0.91949,
+    "tp": 3712,
+    "fp": 142,
+    "tn": 4078,
+    "fn": 508,
     "samples": 8440
   },
   "onnx": {
-    "onnx_path": "ml\\artifacts\\reid_v2_test.onnx",
+    "onnx_path": "ml\\artifacts\\reid_hp_test.onnx",
     "size_mb": 4.593,
     "fp32_size_mb": 4.593,
     "quantized_int8": false,
-    "max_abs_diff": 8.381903171539307e-09,
+    "max_abs_diff": 0.0,
     "opset": 17,
-    "int8_test_accuracy": 0.93045,
-    "int8_test_precision": 0.94952,
-    "int8_test_recall": 0.90924,
-    "int8_test_f1": 0.92894
+    "int8_test_accuracy": 0.92299,
+    "int8_test_precision": 0.96316,
+    "int8_test_recall": 0.87962,
+    "int8_test_f1": 0.91949
   }
 }

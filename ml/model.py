@@ -209,3 +209,78 @@ class MobileNetV3ReIDNet(nn.Module):
         _, e1, g1, p1 = self.encode_features(img1)
         _, e2, g2, p2 = self.encode_features(img2)
         return self.compare_embeddings(e1, e2, g1, g2, p1, p2)
+
+
+class EfficientNetB0ReIDNet(nn.Module):
+    """
+    Higher-accuracy part-aware Siamese Re-ID network built on ImageNet-pretrained EfficientNet-B0.
+    Preserves the identical (B, 3, 160, 60) [-1, 1] input and (576, 256, 64x5) embedding contract
+    while extracting substantially richer fine-grained appearance and texture descriptors.
+    """
+
+    def __init__(self, pretrained: bool = True, num_classes: int = 0, dropout_p: float = 0.25):
+        super().__init__()
+        import torchvision
+
+        weights = torchvision.models.EfficientNet_B0_Weights.IMAGENET1K_V1 if pretrained else None
+        backbone = torchvision.models.efficientnet_b0(weights=weights)
+        self.features = backbone.features
+
+        mean = torch.tensor([0.485, 0.456, 0.406], dtype=torch.float32).view(1, 3, 1, 1)
+        std = torch.tensor([0.229, 0.224, 0.225], dtype=torch.float32).view(1, 3, 1, 1)
+        self.register_buffer("img_mean", mean)
+        self.register_buffer("img_std", std)
+
+        # Global 256-d + 5 horizontal body strips x 64-d = 576-d embedding
+        self.global_proj = nn.Sequential(
+            nn.Linear(1280, 256, bias=False),
+            nn.BatchNorm1d(256),
+            nn.SiLU(),
+        )
+        self.part_conv = nn.Sequential(
+            nn.Conv1d(1280, 64, kernel_size=1, bias=False),
+            nn.BatchNorm1d(64),
+            nn.SiLU(),
+        )
+        self.bn_neck = nn.BatchNorm1d(576)
+        self.id_classifier = nn.Linear(576, num_classes, bias=False) if num_classes > 0 else None
+
+        self.pair_head = nn.Sequential(
+            nn.Dropout(p=dropout_p),
+            nn.Linear(576 + 6, 128),
+            nn.ReLU(),
+            nn.Dropout(p=dropout_p),
+            nn.Linear(128, 2),
+        )
+
+    def encode_features(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        x_in = (x * 0.5 + 0.5 - self.img_mean) / self.img_std
+        f = self.features(x_in)  # (B, 1280, 5, 2)
+        g_vec = self.global_proj(f.mean(dim=(2, 3)))  # (B, 256)
+        p_vec = self.part_conv(f.mean(dim=3))  # (B, 64, 5)
+        raw_emb = torch.cat([g_vec, p_vec.flatten(1)], dim=1)  # (B, 576)
+        neck_emb = self.bn_neck(raw_emb)
+        norm_emb = F.normalize(neck_emb, p=2, dim=1)
+        g_norm = F.normalize(g_vec, p=2, dim=1)
+        p_norm = F.normalize(p_vec, p=2, dim=1)
+        return raw_emb, norm_emb, g_norm, p_norm
+
+    def compare_embeddings(
+        self,
+        e1: torch.Tensor,
+        e2: torch.Tensor,
+        g1: torch.Tensor,
+        g2: torch.Tensor,
+        p1: torch.Tensor,
+        p2: torch.Tensor,
+    ) -> torch.Tensor:
+        sq_diff = (e1 - e2).pow(2)
+        cos_global = (g1 * g2).sum(dim=1, keepdim=True)
+        cos_parts = (p1 * p2).sum(dim=1)  # (B, 5)
+        pair_feats = torch.cat([sq_diff, cos_global, cos_parts], dim=1)
+        return self.pair_head(pair_feats)
+
+    def forward(self, img1: torch.Tensor, img2: torch.Tensor) -> torch.Tensor:
+        _, e1, g1, p1 = self.encode_features(img1)
+        _, e2, g2, p2 = self.encode_features(img2)
+        return self.compare_embeddings(e1, e2, g1, g2, p1, p2)
