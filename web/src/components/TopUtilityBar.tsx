@@ -8,6 +8,9 @@ interface TopUtilityBarProps {
   onSelectDataset: (ds: EvalDataset) => void;
   modelState: "idle" | "loading" | "ready" | "error";
   onRetryModel: () => void;
+  ciMode: boolean;
+  ciLoading: boolean;
+  onToggleCiMode: (enabled: boolean) => void;
   onRunQuery: () => void;
   running: boolean;
   canRunQuery: boolean;
@@ -22,6 +25,9 @@ export default function TopUtilityBar({
   onSelectDataset,
   modelState,
   onRetryModel,
+  ciMode,
+  ciLoading,
+  onToggleCiMode,
   onRunQuery,
   running,
   canRunQuery,
@@ -112,6 +118,23 @@ export default function TopUtilityBar({
               </button>
             )}
           </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={ciMode}
+            disabled={ciLoading || modelState !== "ready"}
+            onClick={() => onToggleCiMode(!ciMode)}
+            title="Enable experimental Dual-Stream Clothing-Invariant ONNX ensemble (with >=2-frame tracklet filter)"
+            className={`inline-flex cursor-pointer items-center gap-1.5 rounded border px-2.5 py-1.5 font-mono text-xs transition-colors duration-100 disabled:cursor-not-allowed disabled:opacity-50 ${
+              ciMode
+                ? "border-secondary bg-secondary-container text-on-secondary-container font-semibold"
+                : "border-outline-variant bg-surface-low text-on-surface-variant hover:border-primary hover:text-on-surface"
+            }`}
+          >
+            {ciLoading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            <span>{ciLoading ? "Loading CI..." : `Cloth-Invariant (Beta): ${ciMode ? "ON" : "OFF"}`}</span>
+          </button>
 
           {showInstall && (
             <button

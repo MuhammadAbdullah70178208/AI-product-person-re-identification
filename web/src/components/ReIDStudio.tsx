@@ -19,6 +19,7 @@ import {
   extractPreprocessedTensor,
   extractPrimaryFaceEmbedding,
   getReIDSession,
+  preloadExperimentalCIModels,
   preprocessImageSource,
   type ReIDPrediction,
   runPairInference,
@@ -78,6 +79,8 @@ export default function ReIDStudio() {
   const scanAbortRef = useRef<AbortController | null>(null);
 
   const [modelState, setModelState] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const [ciMode, setCiMode] = useState<boolean>(false);
+  const [ciLoading, setCiLoading] = useState<boolean>(false);
   const [running, setRunning] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [result, setResult] = useState<
@@ -115,7 +118,8 @@ export default function ReIDStudio() {
     queryTensor: Float32Array,
     items: GalleryCandidateItem[],
     selectBest = false,
-    queryFaceEmb?: Float32Array | null
+    queryFaceEmb?: Float32Array | null,
+    useCiMode = ciMode
   ) => {
     if (items.length === 0) return;
     setRankingBusy(true);
@@ -127,7 +131,8 @@ export default function ReIDStudio() {
             queryTensor,
             item.tensorData,
             queryFaceEmb,
-            item.faceEmb
+            item.faceEmb,
+            useCiMode
           ),
         }))
       );
@@ -505,6 +510,30 @@ export default function ReIDStudio() {
     ]);
   };
 
+  const handleToggleCiMode = async (enabled: boolean) => {
+    setErrorMsg(null);
+    if (enabled) {
+      setCiLoading(true);
+      try {
+        await preloadExperimentalCIModels();
+        setCiMode(true);
+        if (slotA.tensorData && gallery.length > 0 && modelState === "ready") {
+          void scoreGallery(slotA.tensorData, gallery, false, slotA.faceEmb, true);
+        }
+      } catch (err) {
+        setCiMode(false);
+        setErrorMsg(err instanceof Error ? err.message : "Failed to load experimental CI models");
+      } finally {
+        setCiLoading(false);
+      }
+    } else {
+      setCiMode(false);
+      if (slotA.tensorData && gallery.length > 0 && modelState === "ready") {
+        void scoreGallery(slotA.tensorData, gallery, false, slotA.faceEmb, false);
+      }
+    }
+  };
+
   const comparePair = async () => {
     if (!slotA.tensorData || !slotB.tensorData) {
       setErrorMsg("Please select both Probe (Cam A) and Candidate (Cam B) before running query.");
@@ -528,7 +557,7 @@ export default function ReIDStudio() {
           ? extractPrimaryFaceEmbedding(right.snapshotUrl, CROP_PRESETS[right.crop])
           : null,
       ]);
-      const pred = await runPairInference(left.tensorData!, right.tensorData!, faceA, faceB);
+      const pred = await runPairInference(left.tensorData!, right.tensorData!, faceA, faceB, ciMode);
       setModelState("ready");
       const mode = slotA.kind === "video" || slotB.kind === "video" ? "video_frame" : "photo";
       const predictionId = await logPrediction(mode, pred.probSame, pred.inferenceMs);
@@ -561,7 +590,8 @@ export default function ReIDStudio() {
           swapped ? item.tensorData : slotA.tensorData,
           swapped ? slotA.tensorData : item.tensorData,
           swapped ? item.faceEmb : slotA.faceEmb,
-          swapped ? slotA.faceEmb : item.faceEmb
+          swapped ? slotA.faceEmb : item.faceEmb,
+          ciMode
         );
         setResult(pred);
       } catch (err) {
@@ -650,6 +680,7 @@ export default function ReIDStudio() {
         targetCrop: CROP_PRESETS[targetSlot.crop],
         stepSec,
         smartMultiCrop,
+        ciMode,
         onProgress: (done, total) => setScanProgress({ done, total }),
         signal: ctrl.signal,
       });
@@ -801,6 +832,9 @@ export default function ReIDStudio() {
         onSelectDataset={setDataset}
         modelState={modelState}
         onRetryModel={initModel}
+        ciMode={ciMode}
+        ciLoading={ciLoading}
+        onToggleCiMode={(enabled) => void handleToggleCiMode(enabled)}
         onRunQuery={comparePair}
         running={running}
         canRunQuery={Boolean(slotA.tensorData && slotB.tensorData && modelState === "ready")}
@@ -840,6 +874,7 @@ export default function ReIDStudio() {
           stepSec={stepSec}
           matchThreshold={matchThreshold}
           smartMultiCrop={smartMultiCrop}
+          ciMode={ciMode}
           scanning={scanning}
           scanProgress={scanProgress}
           videoDuration={videoDuration}

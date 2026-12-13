@@ -4,6 +4,8 @@ export const MODEL_IMG_WIDTH = 60;
 export const MODEL_IMG_HEIGHT = 160;
 export const REID_ENCODER_URL = "/models/reid_encoder.onnx";
 export const REID_PAIR_HEAD_URL = "/models/reid_pair_head.onnx";
+export const CI_REID_ENCODER_URL = "/models/ci_reid_encoder.onnx";
+export const CI_REID_PAIR_HEAD_URL = "/models/ci_reid_pair_head.onnx";
 export const FACE_DET_URL = "/models/scrfd_500m.onnx";
 export const FACE_REC_URL = "/models/edgeface_xxs.onnx";
 export const MODEL_URL = REID_ENCODER_URL;
@@ -28,10 +30,17 @@ interface InferenceBundle {
   faceRec: OrtNS.InferenceSession | null;
 }
 
+interface CIModelBundle {
+  ort: typeof OrtNS;
+  encoder: OrtNS.InferenceSession;
+  pairHead: OrtNS.InferenceSession;
+}
+
 interface EncodedBodyBatch {
   e: Float32Array;
   g: Float32Array;
   p: Float32Array;
+  conf?: Float32Array;
   batchSize: number;
 }
 
@@ -43,6 +52,7 @@ interface DetectedFace {
 
 let ortPromise: Promise<typeof OrtNS> | null = null;
 let bundlePromise: Promise<InferenceBundle> | null = null;
+let ciBundlePromise: Promise<CIModelBundle> | null = null;
 
 async function getOrt(): Promise<typeof OrtNS> {
   if (!ortPromise) {
@@ -89,6 +99,9 @@ export interface ReIDPrediction {
   inferenceMs: number;
   bodyCosine?: number;
   faceVerified?: boolean;
+  ciMode?: boolean;
+  ciProb?: number;
+  matchedVia?: "baseline" | "dual_ci" | "face_body";
 }
 
 export interface VideoScanMatch {
@@ -98,7 +111,9 @@ export interface VideoScanMatch {
   previewDataUrl: string;
   snapshotDataUrl: string;
   bodyCosine?: number;
+  headCosine?: number;
   faceVerified?: boolean;
+  matchedVia?: "baseline" | "dual_ci" | "face_body";
   status?: "CONFIRMED" | "POTENTIAL" | "NO_MATCH";
 }
 
@@ -117,6 +132,9 @@ export const CALIBRATED_PAIR_COSINE = 0.25;
 export const CALIBRATED_VIDEO_THRESHOLD = 0.72;
 export const CALIBRATED_VIDEO_COSINE = 0.32;
 export const CALIBRATED_FACE_CONFIRM_PROB = 0.72;
+export const CALIBRATED_CI_THRESHOLD = 0.72;
+export const CALIBRATED_CI_COSINE = 0.28;
+export const CALIBRATED_CI_HEAD_COSINE = 0.25;
 
 export const CROP_PRESETS: Record<CropPreset, CropBox> = {
   full: { x: 0, y: 0, w: 1, h: 1, label: "Full" },
@@ -162,6 +180,27 @@ async function getInferenceBundle(): Promise<InferenceBundle> {
 export async function getReIDSession(): Promise<OrtNS.InferenceSession> {
   const b = await getInferenceBundle();
   return b.encoder;
+}
+
+async function getCIBundle(): Promise<CIModelBundle> {
+  if (!ciBundlePromise) {
+    ciBundlePromise = (async () => {
+      const base = await getInferenceBundle();
+      const [encoder, pairHead] = await Promise.all([
+        fetchModelSession(base.ort, CI_REID_ENCODER_URL),
+        fetchModelSession(base.ort, CI_REID_PAIR_HEAD_URL),
+      ]);
+      return { ort: base.ort, encoder, pairHead };
+    })().catch((err) => {
+      ciBundlePromise = null;
+      throw err;
+    });
+  }
+  return ciBundlePromise;
+}
+
+export async function preloadExperimentalCIModels(): Promise<void> {
+  await getCIBundle();
 }
 
 function getSourceDims(source: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement): {
@@ -256,7 +295,7 @@ export async function preprocessImageSource(
 }
 
 async function encodeBodyBatch(
-  bundle: InferenceBundle,
+  bundle: Pick<InferenceBundle, "ort" | "encoder">,
   packedTensors: Float32Array,
   batchSize: number
 ): Promise<EncodedBodyBatch> {
@@ -271,6 +310,7 @@ async function encodeBodyBatch(
     e: new Float32Array(outs.e.data as Float32Array),
     g: new Float32Array(outs.g.data as Float32Array),
     p: new Float32Array(outs.p.data as Float32Array),
+    conf: outs.conf ? new Float32Array(outs.conf.data as Float32Array) : undefined,
     batchSize,
   };
 }
@@ -292,15 +332,16 @@ function computeTensorStdL(tensor: Float32Array, offset: number): number {
 }
 
 async function compareBodyBatch(
-  bundle: InferenceBundle,
+  bundle: Pick<InferenceBundle, "ort" | "pairHead">,
   target: EncodedBodyBatch,
   cands: EncodedBodyBatch
-): Promise<{ probs: Float32Array; cosines: Float32Array }> {
+): Promise<{ probs: Float32Array; cosines: Float32Array; headCosines: Float32Array }> {
   const n = cands.batchSize;
   const e1 = new Float32Array(n * 576);
   const g1 = new Float32Array(n * 256);
   const p1 = new Float32Array(n * 320);
   const cosines = new Float32Array(n);
+  const headCosines = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     e1.set(target.e.subarray(0, 576), i * 576);
     g1.set(target.g.subarray(0, 256), i * 256);
@@ -309,21 +350,36 @@ async function compareBodyBatch(
     const base = i * 576;
     for (let d = 0; d < 576; d++) dot += target.e[d] * cands.e[base + d];
     cosines[i] = dot;
+
+    // p layout is row-major [B, 64, 5], so strip 0 (head) sits at c * 5 + 0
+    let headDot = 0;
+    const pBase = i * 320;
+    for (let c = 0; c < 64; c++) {
+      headDot += target.p[c * 5] * cands.p[pBase + c * 5];
+    }
+    headCosines[i] = headDot;
   }
-  const outs = await bundle.pairHead.run({
+  const feeds: Record<string, OrtNS.Tensor> = {
     e1: new bundle.ort.Tensor("float32", e1, [n, 576]),
     e2: new bundle.ort.Tensor("float32", cands.e, [n, 576]),
     g1: new bundle.ort.Tensor("float32", g1, [n, 256]),
     g2: new bundle.ort.Tensor("float32", cands.g, [n, 256]),
     p1: new bundle.ort.Tensor("float32", p1, [n, 64, 5]),
     p2: new bundle.ort.Tensor("float32", cands.p, [n, 64, 5]),
-  });
+  };
+  if (target.conf && cands.conf) {
+    const c1 = new Float32Array(n * 5);
+    for (let i = 0; i < n; i++) c1.set(target.conf.subarray(0, 5), i * 5);
+    feeds.c1 = new bundle.ort.Tensor("float32", c1, [n, 5]);
+    feeds.c2 = new bundle.ort.Tensor("float32", cands.conf, [n, 5]);
+  }
+  const outs = await bundle.pairHead.run(feeds);
   const rawProbs = outs.probs.data as Float32Array;
   const probs = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     probs[i] = Number(rawProbs[i * 2 + 1]);
   }
-  return { probs, cosines };
+  return { probs, cosines, headCosines };
 }
 
 function l2Normalize(vec: Float32Array): Float32Array {
@@ -593,7 +649,8 @@ export async function runPairInference(
   img1Data: Float32Array,
   img2Data: Float32Array,
   faceEmb1?: Float32Array | null,
-  faceEmb2?: Float32Array | null
+  faceEmb2?: Float32Array | null,
+  ciMode = false
 ): Promise<ReIDPrediction> {
   const bundle = await getInferenceBundle();
   const area3 = 3 * MODEL_IMG_HEIGHT * MODEL_IMG_WIDTH;
@@ -601,42 +658,80 @@ export async function runPairInference(
   packed.set(img1Data, 0);
   packed.set(img2Data, area3);
 
+  const slicePair = (enc: EncodedBodyBatch): [EncodedBodyBatch, EncodedBodyBatch] => [
+    {
+      e: enc.e.subarray(0, 576),
+      g: enc.g.subarray(0, 256),
+      p: enc.p.subarray(0, 320),
+      conf: enc.conf ? enc.conf.subarray(0, 5) : undefined,
+      batchSize: 1,
+    },
+    {
+      e: enc.e.subarray(576, 1152),
+      g: enc.g.subarray(256, 512),
+      p: enc.p.subarray(320, 640),
+      conf: enc.conf ? enc.conf.subarray(5, 10) : undefined,
+      batchSize: 1,
+    },
+  ];
+
   const start = performance.now();
   const enc = await encodeBodyBatch(bundle, packed, 2);
-  const f1: EncodedBodyBatch = {
-    e: enc.e.subarray(0, 576),
-    g: enc.g.subarray(0, 256),
-    p: enc.p.subarray(0, 320),
-    batchSize: 1,
-  };
-  const f2: EncodedBodyBatch = {
-    e: enc.e.subarray(576, 1152),
-    g: enc.g.subarray(256, 512),
-    p: enc.p.subarray(320, 640),
-    batchSize: 1,
-  };
+  const [f1, f2] = slicePair(enc);
   const { probs: bodyProbs, cosines } = await compareBodyBatch(bundle, f1, f2);
   const probBody = Number(bodyProbs[0]);
   const bodyCos = Number(cosines[0]);
   const probFace = faceEmb1 && faceEmb2 ? calibrateFaceCosine(cosineSimilarity(faceEmb1, faceEmb2)) : null;
   const faceVerified = probFace !== null && probFace >= CALIBRATED_FACE_CONFIRM_PROB;
   const rawFused = fuseBodyAndFaceScore(probBody, probFace);
-  // Reject appearance-only pair-head spikes when normalized embeddings disagree strongly
-  const probSame =
+  let probSame =
     !faceVerified && probBody >= CALIBRATED_PAIR_THRESHOLD && bodyCos < CALIBRATED_PAIR_COSINE
       ? Math.min(rawFused, 0.49)
       : rawFused;
+  let finalCos = bodyCos;
+  let ciProb: number | undefined;
+  let matchedVia: ReIDPrediction["matchedVia"] = faceVerified ? "face_body" : "baseline";
+  let isSame = faceVerified
+    ? probSame >= CALIBRATED_PAIR_THRESHOLD
+    : probSame >= CALIBRATED_PAIR_THRESHOLD && bodyCos >= CALIBRATED_PAIR_COSINE;
+
+  if (ciMode) {
+    const ciBundle = await getCIBundle();
+    const ciEnc = await encodeBodyBatch(ciBundle, packed, 2);
+    const [cf1, cf2] = slicePair(ciEnc);
+    const { probs: ciProbs, cosines: ciCoses, headCosines: ciHeads } = await compareBodyBatch(
+      ciBundle,
+      cf1,
+      cf2
+    );
+    const rawCiP = Number(ciProbs[0]);
+    const ciCos = Number(ciCoses[0]);
+    const ciHead = Number(ciHeads[0]);
+    const ciHeadOk = ciCos >= CALIBRATED_CI_COSINE && ciHead >= CALIBRATED_CI_HEAD_COSINE;
+    const gatedCiP = ciHeadOk ? rawCiP : Math.min(rawCiP, 0.49);
+    ciProb = gatedCiP;
+    const ciPass = gatedCiP >= CALIBRATED_CI_THRESHOLD && ciHeadOk;
+    if (!isSame && (ciPass || (ciHeadOk && gatedCiP > probSame))) {
+      probSame = Math.max(probSame, gatedCiP);
+      finalCos = Math.max(finalCos, ciCos);
+      if (ciPass) {
+        isSame = true;
+        matchedVia = "dual_ci";
+      }
+    }
+  }
   const inferenceMs = performance.now() - start;
 
   return {
     probDifferent: 1 - probSame,
     probSame,
-    isSamePerson: faceVerified
-      ? probSame >= CALIBRATED_PAIR_THRESHOLD
-      : probSame >= CALIBRATED_PAIR_THRESHOLD && bodyCos >= CALIBRATED_PAIR_COSINE,
+    isSamePerson: isSame,
     inferenceMs,
-    bodyCosine: bodyCos,
+    bodyCosine: finalCos,
     faceVerified,
+    ciMode,
+    ciProb,
+    matchedVia,
   };
 }
 
@@ -771,13 +866,14 @@ function detectMotionPersonCrops(
 export type VideoMatchTier = "CONFIRMED" | "POTENTIAL" | "NO_MATCH";
 
 export function classifyVideoMatch(
-  m: Pick<VideoScanMatch, "probSame" | "bodyCosine" | "faceVerified">,
+  m: Pick<VideoScanMatch, "probSame" | "bodyCosine" | "faceVerified" | "matchedVia">,
   threshold = CALIBRATED_VIDEO_THRESHOLD
 ): VideoMatchTier {
+  const cosFloor = m.matchedVia === "dual_ci" ? CALIBRATED_CI_COSINE : CALIBRATED_VIDEO_COSINE;
   const passesCos =
     Boolean(m.faceVerified) ||
     m.bodyCosine === undefined ||
-    m.bodyCosine >= CALIBRATED_VIDEO_COSINE;
+    m.bodyCosine >= cosFloor;
   if (m.faceVerified && m.probSame >= threshold) {
     return "CONFIRMED";
   }
@@ -872,6 +968,7 @@ export async function scanVideoForPerson(opts: {
   targetCrop?: CropBox;
   stepSec: number;
   smartMultiCrop: boolean;
+  ciMode?: boolean;
   onProgress: (done: number, total: number) => void;
   signal: AbortSignal;
 }): Promise<{
@@ -881,7 +978,11 @@ export async function scanVideoForPerson(opts: {
   timeline: VideoScanMatch[];
 }> {
   const bundle = await getInferenceBundle();
-  const targetBody = await encodeBodyBatch(bundle, opts.targetTensor, 1);
+  const ciBundle = opts.ciMode ? await getCIBundle() : null;
+  const [targetBody, targetCIBody] = await Promise.all([
+    encodeBodyBatch(bundle, opts.targetTensor, 1),
+    ciBundle ? encodeBodyBatch(ciBundle, opts.targetTensor, 1) : Promise.resolve(null),
+  ]);
 
   const targetFaceEmb: Float32Array | null =
     opts.targetFaceEmb !== undefined
@@ -936,6 +1037,7 @@ export async function scanVideoForPerson(opts: {
 
   const area3 = 3 * MODEL_IMG_HEIGHT * MODEL_IMG_WIDTH;
   const timeline: VideoScanMatch[] = [];
+  const baseFallbacks: Array<{ prob: number; cos: number; crop: CropBox | null }> = [];
 
   for (let i = 0; i < timestamps.length; i++) {
     if (opts.signal.aborted) break;
@@ -944,16 +1046,19 @@ export async function scanVideoForPerson(opts: {
 
     let bestScore = -1;
     let bestCos = 0;
+    let bestHeadCos = 0;
+    let bestMatchedVia: VideoScanMatch["matchedVia"] = "baseline";
+    let bestBaseFallback = 0;
+    let bestBaseFallbackCos = 0;
+    let bestBaseCrop: CropBox | null = null;
     let bestFaceVerified = false;
     let bestCrop: CropBox | null = null;
     let bestFaceHighlight: CropBox | null = null;
-    let evaluatedWithFaces = false;
 
     // Path A: Fast face-guided detection + full-body box extraction (enables multi-cue identity confirmation)
     if (targetFaceEmb && bundle.faceDet && bundle.faceRec) {
       const faces = await detectFacesSCRFD(video, CROP_PRESETS.full, bundle, detPair, alignPair, 0.5);
       if (faces.length > 0) {
-        evaluatedWithFaces = true;
         const personBoxes = faces.map((f, idx) => buildPersonBoxFromFace(f.normBox, aspect, idx));
         const packed = new Float32Array(personBoxes.length * area3);
         personBoxes.forEach((box, idx) => {
@@ -968,6 +1073,10 @@ export async function scanVideoForPerson(opts: {
             bestScore = fused;
             bestCos = Number(cosines[idx]);
             bestFaceVerified = probFace >= CALIBRATED_FACE_CONFIRM_PROB && fused >= CALIBRATED_VIDEO_THRESHOLD;
+            bestMatchedVia = bestFaceVerified ? "face_body" : "baseline";
+            bestBaseFallback = fused;
+            bestBaseFallbackCos = Number(cosines[idx]);
+            bestBaseCrop = personBoxes[idx];
             bestCrop = personBoxes[idx];
             bestFaceHighlight = faces[idx].normBox;
           }
@@ -1011,14 +1120,52 @@ export async function scanVideoForPerson(opts: {
         validTensors.forEach((buf, idx) => packed.set(buf, idx * area3));
         const candBodies = await encodeBodyBatch(bundle, packed, validCrops.length);
         const { probs: bodyProbs, cosines } = await compareBodyBatch(bundle, targetBody, candBodies);
+
+        let ciProbs: Float32Array | null = null;
+        let ciCosines: Float32Array | null = null;
+        let ciHeads: Float32Array | null = null;
+        if (ciBundle && targetCIBody) {
+          const candCIBodies = await encodeBodyBatch(ciBundle, packed, validCrops.length);
+          const ciOut = await compareBodyBatch(ciBundle, targetCIBody, candCIBodies);
+          ciProbs = ciOut.probs;
+          ciCosines = ciOut.cosines;
+          ciHeads = ciOut.headCosines;
+        }
+
         for (let idx = 0; idx < validCrops.length; idx++) {
           const rawP = Number(bodyProbs[idx]);
           const cos = Number(cosines[idx]);
-          // Apply calibrated cosine gate: reject spurious pair-head spikes on unrelated clothing/backgrounds
-          const gatedP = cos >= CALIBRATED_VIDEO_COSINE ? rawP : Math.min(rawP, 0.49);
-          if (gatedP > bestScore) {
-            bestScore = gatedP;
-            bestCos = cos;
+          const gatedBaseP = cos >= CALIBRATED_VIDEO_COSINE ? rawP : Math.min(rawP, 0.49);
+          if (gatedBaseP > bestBaseFallback) {
+            bestBaseFallback = gatedBaseP;
+            bestBaseFallbackCos = cos;
+            bestBaseCrop = validCrops[idx];
+          }
+
+          let candScore = gatedBaseP;
+          let candCos = cos;
+          let candHead = 0;
+          let candVia: VideoScanMatch["matchedVia"] = "baseline";
+          if (ciProbs && ciCosines && ciHeads) {
+            const rawCi = Number(ciProbs[idx]);
+            const cosCi = Number(ciCosines[idx]);
+            const headCi = Number(ciHeads[idx]);
+            const ciOk = cosCi >= CALIBRATED_CI_COSINE && headCi >= CALIBRATED_CI_HEAD_COSINE;
+            const gatedCi = ciOk ? rawCi : Math.min(rawCi, 0.49);
+            const basePassed = gatedBaseP >= CALIBRATED_VIDEO_THRESHOLD && cos >= CALIBRATED_VIDEO_COSINE;
+            if (!basePassed && gatedCi > candScore) {
+              candScore = gatedCi;
+              candCos = cosCi;
+              candHead = headCi;
+              candVia = "dual_ci";
+            }
+          }
+
+          if (candScore > bestScore) {
+            bestScore = candScore;
+            bestCos = candCos;
+            bestHeadCos = candHead;
+            bestMatchedVia = candVia;
             bestFaceVerified = false;
             bestCrop = validCrops[idx];
             bestFaceHighlight = null;
@@ -1028,9 +1175,11 @@ export async function scanVideoForPerson(opts: {
     }
 
     if (bestCrop) {
+      const cosFloor = bestMatchedVia === "dual_ci" ? CALIBRATED_CI_COSINE : CALIBRATED_VIDEO_COSINE;
+      const thrFloor = bestMatchedVia === "dual_ci" ? CALIBRATED_CI_THRESHOLD : CALIBRATED_VIDEO_THRESHOLD;
       const status: "CONFIRMED" | "POTENTIAL" | "NO_MATCH" = bestFaceVerified
         ? "CONFIRMED"
-        : bestScore >= CALIBRATED_VIDEO_THRESHOLD && bestCos >= CALIBRATED_VIDEO_COSINE
+        : bestScore >= thrFloor && bestCos >= cosFloor
         ? "POTENTIAL"
         : "NO_MATCH";
       drawNormalizedTensor(video, bestCrop, workPair.canvas, workPair.ctx);
@@ -1063,11 +1212,34 @@ export async function scanVideoForPerson(opts: {
         previewDataUrl: workPair.canvas.toDataURL("image/png"),
         snapshotDataUrl: snapPair.canvas.toDataURL("image/jpeg", 0.72),
         bodyCosine: Number(bestCos.toFixed(4)),
+        headCosine: bestHeadCos ? Number(bestHeadCos.toFixed(4)) : undefined,
         faceVerified: bestFaceVerified,
+        matchedVia: bestMatchedVia,
         status,
       });
+      baseFallbacks.push({ prob: bestBaseFallback, cos: bestBaseFallbackCos, crop: bestBaseCrop });
     }
     opts.onProgress(i + 1, timestamps.length);
+  }
+
+  // Tracklet >=2 consistency safeguard for Dual-CI alerts: suppress isolated single-frame spikes
+  if (opts.ciMode && timeline.length > 0) {
+    const qualifyingTimes = timeline
+      .filter((m) => classifyVideoMatch(m, CALIBRATED_CI_THRESHOLD) !== "NO_MATCH")
+      .map((m) => m.timeSec);
+    for (let idx = 0; idx < timeline.length; idx++) {
+      const m = timeline[idx];
+      if (m.matchedVia === "dual_ci" && m.status !== "NO_MATCH") {
+        const nbrs = qualifyingTimes.filter((qt) => Math.abs(qt - m.timeSec) <= 3.5).length;
+        if (nbrs < 2) {
+          const fb = baseFallbacks[idx];
+          m.probSame = fb.prob;
+          m.bodyCosine = Number(fb.cos.toFixed(4));
+          m.matchedVia = "baseline";
+          m.status = classifyVideoMatch(m, CALIBRATED_VIDEO_THRESHOLD);
+        }
+      }
+    }
   }
 
   video.src = "";

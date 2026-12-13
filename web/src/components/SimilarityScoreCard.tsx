@@ -57,6 +57,11 @@ export default function SimilarityScoreCard({
           <span className="font-mono text-xs font-semibold text-on-surface">
             SOFTMAX SCORE · {result.inferenceMs.toFixed(1)} ms
           </span>
+          {result.ciMode && (
+            <span className="rounded-sm border border-outline-variant bg-surface-container px-1.5 py-0.5 font-mono text-[10px] text-primary">
+              {result.matchedVia === "dual_ci" ? "Dual-CI" : "CI Active"}
+            </span>
+          )}
         </div>
         <span className="font-mono text-xs text-on-surface-variant tabular-nums">
           Same {samePct}% · Diff {diffPct}%
