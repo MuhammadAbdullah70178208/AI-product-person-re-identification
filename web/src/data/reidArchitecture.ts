@@ -1,7 +1,5 @@
 import type { CropPreset } from "@/lib/reidInference";
 
-export type EvalDataset = "CUHK03" | "CUHK01" | "VIPeR";
-
 export interface MediaSlot {
   kind: "empty" | "image" | "video";
   mediaUrl: string | null;
@@ -33,34 +31,14 @@ export interface DatasetSummary {
   protocolSub: string;
 }
 
-export const DATASET_SUMMARIES: Record<EvalDataset, DatasetSummary> = {
-  CUHK03: {
-    name: "CUHK03 (Active Checkpoint)",
-    ids: "1,467 IDs (1,173 / 146 / 148)",
-    metricLabel: "Calibrated Prec (Photo / Video)",
-    metricValue: "99.18% / 99.28%",
-    tensor: "60×160×3",
-    protocol: "Calibrated p>=0.72 + Cos Gate",
-    protocolSub: "Rank-1: 50.68% · mAP: 49.59% · Baseline 0.50 acc: 92.30%",
-  },
-  CUHK01: {
-    name: "CUHK01 (CVPR 2015 Reference)",
-    ids: "971 IDs",
-    metricLabel: "Paper Rank-1",
-    metricValue: "65.00%",
-    tensor: "60×160×3",
-    protocol: "Ahmed et al. Fine-tuned",
-    protocolSub: "100 unseen test IDs",
-  },
-  VIPeR: {
-    name: "VIPeR (CVPR 2015 Reference)",
-    ids: "632 Pairs",
-    metricLabel: "Paper Rank-1",
-    metricValue: "34.81%",
-    tensor: "48×128×3",
-    protocol: "Ahmed et al. Transfer",
-    protocolSub: "316 unseen test IDs",
-  },
+export const ACTIVE_BENCHMARK_SUMMARY: DatasetSummary = {
+  name: "CUHK03 (Active Checkpoint)",
+  ids: "1,467 IDs (1,173 / 146 / 148)",
+  metricLabel: "Calibrated Prec (Photo / Video)",
+  metricValue: "99.18% / 99.28%",
+  tensor: "60×160×3",
+  protocol: "Calibrated p>=0.72 + Cos Gate",
+  protocolSub: "Rank-1: 50.68% · mAP: 49.59% · Baseline 0.50 acc: 92.30%",
 };
 
 export interface PairwiseMetricsBlock {
@@ -209,9 +187,9 @@ export const REAL_SAMPLE_PAIRS: Record<
   { labelA: string; urlA: string; labelB: string; urlB: string }
 > = {
   same: {
-    labelA: "Unseen ID #1_131 · Cam A",
+    labelA: "Unseen ID #1_136 · Cam A",
     urlA: "/samples/probe_camA.png",
-    labelB: "Unseen ID #1_131 · Cam B",
+    labelB: "Unseen ID #1_136 · Cam B",
     urlB: "/samples/same_camB.png",
   },
   different: {
@@ -227,10 +205,10 @@ export const REAL_GALLERY_PROBES: {
   queryUrl: string;
   candidates: Array<{ id: string; label: string; imageUrl: string }>;
 } = {
-  queryLabel: "ID #1_131 (Cam A)",
+  queryLabel: "ID #1_136 (Cam A)",
   queryUrl: "/samples/probe_camA.png",
   candidates: [
-    { id: "cand_1_131_b", label: "ID #1_131 (Cam B)", imageUrl: "/samples/same_camB.png" },
+    { id: "cand_1_136_b", label: "ID #1_136 (Cam B)", imageUrl: "/samples/same_camB.png" },
     { id: "cand_1_328", label: "ID #1_328 (Cam A)", imageUrl: "/samples/diff_cand1.png" },
     { id: "cand_1_543", label: "ID #1_543 (Cam A)", imageUrl: "/samples/diff_cand2.png" },
     { id: "cand_5_013", label: "ID #5_013 (Cam A)", imageUrl: "/samples/diff_cand3.png" },

@@ -213,6 +213,7 @@ def save_evaluation_charts(
     test_metrics: dict[str, Any],
     charts_dir: Path,
     mirror_dir: Path | None = None,
+    cm_title: str = "Unseen Test Confusion Matrix",
 ) -> list[str]:
     """Render Loss Curve, Accuracy Curve, and Confusion Matrix PNGs."""
     charts_dir.mkdir(parents=True, exist_ok=True)
@@ -277,7 +278,7 @@ def save_evaluation_charts(
     ax.set_yticklabels(labels)
     ax.set_xlabel("Predicted Label")
     ax.set_ylabel("True Label")
-    ax.set_title("Unseen Test Confusion Matrix (Calibrated Video: p>=0.72, cos>=0.32)", fontsize=10, fontweight="bold", color="#0f172a")
+    ax.set_title(cm_title, fontsize=10, fontweight="bold", color="#0f172a")
     thresh = cm.max() / 2.0
     for i in range(2):
         for j in range(2):
@@ -397,7 +398,13 @@ def evaluate_mobilenet_checkpoint(
         existing_report = json.loads(report_path.read_text(encoding="utf-8"))
         history = existing_report.get("history", [])
 
-    charts = save_evaluation_charts(history, calibrated_video_metrics, charts_dir, mirror_dir=web_eval_dir)
+    charts = save_evaluation_charts(
+        history,
+        calibrated_video_metrics,
+        charts_dir,
+        mirror_dir=web_eval_dir,
+        cm_title="Unseen Test Confusion Matrix (Calibrated Video: p>=0.72, cos>=0.32)",
+    )
 
     existing_report["test_metrics"] = test_metrics
     existing_report["calibrated_photo_metrics"] = calibrated_photo_metrics

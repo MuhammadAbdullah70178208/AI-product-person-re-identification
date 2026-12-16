@@ -4,7 +4,6 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeftRight, RefreshCw } from "lucide-react";
 import {
   computePsi,
-  type EvalDataset,
   type HistoryEntry,
   type MediaSlot,
   REAL_GALLERY_PROBES,
@@ -19,7 +18,6 @@ import {
   extractPreprocessedTensor,
   extractPrimaryFaceEmbedding,
   getReIDSession,
-  preloadExperimentalCIModels,
   preprocessImageSource,
   type ReIDPrediction,
   runPairInference,
@@ -30,7 +28,7 @@ import BottomEvaluationStrip from "./BottomEvaluationStrip";
 import DatasetMetricsStrip from "./DatasetMetricsStrip";
 import ImagePairUploader from "./ImagePairUploader";
 import LiveCameraModal from "./LiveCameraModal";
-import NeighborhoodDiffGrid from "./NeighborhoodDiffGrid";
+import MetricBridgeCard from "./MetricBridgeCard";
 import RankedGalleryPanel, { type GalleryCandidateItem } from "./RankedGalleryPanel";
 import SimilarityScoreCard from "./SimilarityScoreCard";
 import TopUtilityBar from "./TopUtilityBar";
@@ -56,7 +54,6 @@ const emptySlot = (label: string): MediaSlot => ({
 });
 
 export default function ReIDStudio() {
-  const [dataset, setDataset] = useState<EvalDataset>("CUHK03");
   const [swapped, setSwapped] = useState(false);
 
   const [slotA, setSlotA] = useState<MediaSlot>(() => emptySlot("View 01"));
@@ -79,8 +76,6 @@ export default function ReIDStudio() {
   const scanAbortRef = useRef<AbortController | null>(null);
 
   const [modelState, setModelState] = useState<"idle" | "loading" | "ready" | "error">("idle");
-  const [ciMode, setCiMode] = useState<boolean>(false);
-  const [ciLoading, setCiLoading] = useState<boolean>(false);
   const [running, setRunning] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [result, setResult] = useState<
@@ -118,8 +113,7 @@ export default function ReIDStudio() {
     queryTensor: Float32Array,
     items: GalleryCandidateItem[],
     selectBest = false,
-    queryFaceEmb?: Float32Array | null,
-    useCiMode = ciMode
+    queryFaceEmb?: Float32Array | null
   ) => {
     if (items.length === 0) return;
     setRankingBusy(true);
@@ -131,8 +125,7 @@ export default function ReIDStudio() {
             queryTensor,
             item.tensorData,
             queryFaceEmb,
-            item.faceEmb,
-            useCiMode
+            item.faceEmb
           ),
         }))
       );
@@ -510,30 +503,6 @@ export default function ReIDStudio() {
     ]);
   };
 
-  const handleToggleCiMode = async (enabled: boolean) => {
-    setErrorMsg(null);
-    if (enabled) {
-      setCiLoading(true);
-      try {
-        await preloadExperimentalCIModels();
-        setCiMode(true);
-        if (slotA.tensorData && gallery.length > 0 && modelState === "ready") {
-          void scoreGallery(slotA.tensorData, gallery, false, slotA.faceEmb, true);
-        }
-      } catch (err) {
-        setCiMode(false);
-        setErrorMsg(err instanceof Error ? err.message : "Failed to load experimental CI models");
-      } finally {
-        setCiLoading(false);
-      }
-    } else {
-      setCiMode(false);
-      if (slotA.tensorData && gallery.length > 0 && modelState === "ready") {
-        void scoreGallery(slotA.tensorData, gallery, false, slotA.faceEmb, false);
-      }
-    }
-  };
-
   const comparePair = async () => {
     if (!slotA.tensorData || !slotB.tensorData) {
       setErrorMsg("Please select both Probe (Cam A) and Candidate (Cam B) before running query.");
@@ -557,7 +526,7 @@ export default function ReIDStudio() {
           ? extractPrimaryFaceEmbedding(right.snapshotUrl, CROP_PRESETS[right.crop])
           : null,
       ]);
-      const pred = await runPairInference(left.tensorData!, right.tensorData!, faceA, faceB, ciMode);
+      const pred = await runPairInference(left.tensorData!, right.tensorData!, faceA, faceB);
       setModelState("ready");
       const mode = slotA.kind === "video" || slotB.kind === "video" ? "video_frame" : "photo";
       const predictionId = await logPrediction(mode, pred.probSame, pred.inferenceMs);
@@ -590,8 +559,7 @@ export default function ReIDStudio() {
           swapped ? item.tensorData : slotA.tensorData,
           swapped ? slotA.tensorData : item.tensorData,
           swapped ? item.faceEmb : slotA.faceEmb,
-          swapped ? slotA.faceEmb : item.faceEmb,
-          ciMode
+          swapped ? slotA.faceEmb : item.faceEmb
         );
         setResult(pred);
       } catch (err) {
@@ -679,8 +647,8 @@ export default function ReIDStudio() {
         targetSnapshotUrl: targetSlot.snapshotUrl,
         targetCrop: CROP_PRESETS[targetSlot.crop],
         stepSec,
+        matchThreshold,
         smartMultiCrop,
-        ciMode,
         onProgress: (done, total) => setScanProgress({ done, total }),
         signal: ctrl.signal,
       });
@@ -828,13 +796,8 @@ export default function ReIDStudio() {
   return (
     <div className="flex min-h-screen flex-col">
       <TopUtilityBar
-        dataset={dataset}
-        onSelectDataset={setDataset}
         modelState={modelState}
         onRetryModel={initModel}
-        ciMode={ciMode}
-        ciLoading={ciLoading}
-        onToggleCiMode={(enabled) => void handleToggleCiMode(enabled)}
         onRunQuery={comparePair}
         running={running}
         canRunQuery={Boolean(slotA.tensorData && slotB.tensorData && modelState === "ready")}
@@ -860,7 +823,6 @@ export default function ReIDStudio() {
         )}
 
         <DatasetMetricsStrip
-          dataset={dataset}
           totalRuns={monitorStats.total}
           psiStatus={monitorStats.psiInfo.status}
         />
@@ -874,7 +836,6 @@ export default function ReIDStudio() {
           stepSec={stepSec}
           matchThreshold={matchThreshold}
           smartMultiCrop={smartMultiCrop}
-          ciMode={ciMode}
           scanning={scanning}
           scanProgress={scanProgress}
           videoDuration={videoDuration}
@@ -992,7 +953,7 @@ export default function ReIDStudio() {
                 </div>
 
                 <div className="flex flex-col items-center justify-center gap-2 md:col-span-3">
-                  <NeighborhoodDiffGrid
+                  <MetricBridgeCard
                     probSame={result ? result.probSame : null}
                     swapped={swapped}
                   />

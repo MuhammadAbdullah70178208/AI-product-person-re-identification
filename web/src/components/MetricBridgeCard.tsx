@@ -2,17 +2,17 @@
 
 import { ArrowLeftRight } from "lucide-react";
 
-interface NeighborhoodDiffGridProps {
+interface MetricBridgeCardProps {
   probSame: number | null;
   swapped?: boolean;
 }
 
-export default function NeighborhoodDiffGrid({
+export default function MetricBridgeCard({
   probSame,
   swapped = false,
-}: NeighborhoodDiffGridProps) {
+}: MetricBridgeCardProps) {
   const scorePct = probSame !== null ? `${(probSame * 100).toFixed(1)}%` : "—";
-  const isMatch = probSame !== null && probSame >= 0.5;
+  const isMatch = probSame !== null && probSame >= 0.72;
 
   return (
     <div className="flex w-full flex-col items-center gap-2 rounded border border-outline-variant bg-surface-low p-3 text-center">

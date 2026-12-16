@@ -241,21 +241,23 @@ def _render_pdf(report: dict, charts: dict[str, Path]):
     story.append(Paragraph("Abdullah Re-ID — Project Report &amp; Zero-Cost Deployment Guide", title_style))
     story.append(
         Paragraph(
-            "Complete implementation of Ahmed, Jones &amp; Marks (CVPR 2015) on the CUHK03 dataset, "
-            "exported to ONNX and packaged as a free Vercel web app and permanently free mobile app.",
+            "Production MobileNetV3ReIDNet + 5-Strip Part Embeddings on the CUHK03 dataset (alongside CVPR 2015 AhmedReIDNet baseline), "
+            "exported to split ONNX models and deployed as an on-device Next.js WebAssembly PWA.",
             subtitle_style,
         )
     )
 
     summary_data = [
         ["Project Component", "Verified Specification"],
-        ["Research Paper", "Ahmed, Jones & Marks (CVPR 2015) - Cross-Input Neighborhood Differences"],
-        ["Dataset Used", "CUHK03 (archive/pairs.csv: 85,820 pairs; 14,096 labeled PNG images)"],
+        ["Production Architecture", "MobileNetV3ReIDNet (ImageNet-1K + 256-d Global + 5x64-d Horizontal Strips + PairHead)"],
+        ["CVPR 2015 Baseline", "AhmedReIDNet (2,308,147 params, Cross-Input Neighborhood Differences in ml/model.py)"],
+        ["Dataset Used", "CUHK03 (archive/pairs.csv: 85,820 pairs; 14,096 labeled + 14,097 detected PNG images)"],
         ["Neural Network Size", f"{report['parameters']:,} learnable parameters ({report.get('architecture', 'MobileNetV3ReIDNet')})"],
-        ["Exported ONNX File", f"web/public/models/reid_ahmed2015.onnx ({onnx_info['size_mb']:.2f} MB {'INT8 quantized' if onnx_info.get('quantized_int8') else 'FP32'})"],
+        ["Exported ONNX Files", "web/public/models/reid_encoder.onnx (4.26 MB) + reid_pair_head.onnx (0.29 MB) FP32"],
+        ["Face Verification", "SCRFD-500M detector + EdgeFace-XXS embedder (optional multi-cue confirmation)"],
         ["Live Web & PWA App", "https://abdullah-mu-nine.vercel.app"],
         ["GitHub Repository", "https://github.com/MuhammadAbdullah70178208/AI-product-person-re-identification"],
-        ["Identity-Disjoint Test Accuracy", f"{tm['accuracy']*100:.2f}% (F1: {onnx_info.get('int8_test_f1', tm['f1'])*100:.2f}%, N={tm['samples']:,} unseen pairs)"],
+        ["Identity-Disjoint Test Metrics", f"Calibrated Video Acc: {tm['accuracy']*100:.2f}% (Prec: {tm['precision']*100:.2f}%) | Baseline 0.50 Acc: {report.get('baseline_050_metrics', tm)['accuracy']*100:.2f}% (N={tm['samples']:,})"],
         ["Monthly Server / Hosting Cost", "$0 / month (100% browser & phone on-device inference via WebAssembly)"],
     ]
     story.append(styled_table(summary_data, col_widths=[2.15 * inch, page_w - 2.15 * inch], header_bg="#0369a1"))
@@ -293,21 +295,21 @@ def _render_pdf(report: dict, charts: dict[str, Path]):
     ]
     story.append(styled_table(file_table, col_widths=[2.3 * inch, page_w - 2.3 * inch]))
 
-    story.append(Paragraph("2. How the Paper's AI Model Works (Plain English)", h1))
+    story.append(Paragraph("2. How the Production Re-ID Model Works (Plain English)", h1))
     story.append(
         Paragraph(
             "The model answers one question: <b>\"Do these two cropped pedestrian photos show the same person?\"</b> "
-            "Both images are resized to <b>60 pixels wide by 160 pixels tall</b> (RGB) and processed through 7 stages:",
+            "Both images are resized to <b>60 pixels wide by 160 pixels tall</b> (RGB) and processed through MobileNetV3ReIDNet:",
             body,
         )
     )
     arch_table = [
         ["Stage", "Layer Details", "Output Shape", "Role"],
-        ["1-2", "Two Tied Conv + MaxPool layers (5x5 filters, shared weights)", "25 x 37 x 12 each", "Extracts clothing & body features identically for both views"],
-        ["3", "Cross-Input Neighborhood Differences (5x5 window + ReLU)", "25 x 185 x 60 (x2)", "Compares each patch in View A to nearby patches in View B"],
-        ["4", "Patch Summary Features (5x5 conv, stride 5, untied)", "25 x 37 x 12 (x2)", "Summarizes local difference blocks into compact descriptors"],
-        ["5", "Across-Patch Features (3x3 conv + 2x2 MaxPool)", "25 x 18 x 5 (x2)", "Learns spatial relations across head, torso, and legs"],
-        ["6-7", "Fully Connected (500 units) + Softmax (2 classes)", "[P(Diff), P(Same)]", "Outputs final probability that both images are the same person"],
+        ["1", "ImageNet-1K MobileNetV3-Small Backbone", "576 x 5 x 2", "Extracts multi-scale visual features for each person crop"],
+        ["2", "Global (256-d) + 5 Horizontal Body Strips (64-d x 5)", "576-d L2-norm", "Captures head, upper torso, mid torso, legs, and shoes separately"],
+        ["3", "Squared Diff + Global/Strip Cosine Features", "582-d pair vector", "Measures element-wise and part-by-part cosine agreement"],
+        ["4", "PairHead MLP (128 -> 2) + Softmax", "[P(Diff), P(Same)]", "Outputs calibrated probability; gated by cosine >= 0.25/0.32"],
+        ["5", "Optional SCRFD-500M + EdgeFace-XXS (Web)", "512-d face emb", "Upgrades high-res frontal video/photo hits to Confirmed Identity"],
     ]
     story.append(styled_table(arch_table, col_widths=[0.55 * inch, 2.35 * inch, 1.35 * inch, page_w - 4.25 * inch]))
 
@@ -353,7 +355,7 @@ def _render_pdf(report: dict, charts: dict[str, Path]):
     story.append(
         Paragraph(
             "To reproduce or fine-tune on a free Google Colab T4 GPU using all CUHK03 labeled + detected images, "
-            "run <b>ml/train_accurate_reid.py</b> and copy the generated <b>reid_ahmed2015.onnx</b> into <b>web/public/models/</b>:",
+            "run <b>ml/train_accurate_reid.py</b> which exports <b>reid_encoder.onnx</b> and <b>reid_pair_head.onnx</b> directly into <b>web/public/models/</b>:",
             body,
         )
     )
@@ -378,8 +380,8 @@ def _render_pdf(report: dict, charts: dict[str, Path]):
     story.append(
         bullet_list(
             [
-                "<b>Static Export (next.config.mjs: output='export'):</b> Produces pure HTML/JS/CSS + one "
-                f"{onnx_info['size_mb']:.2f} MB .onnx model file. Zero serverless functions are created.",
+                "<b>Next.js On-Device WASM Inference:</b> All Re-ID and face ONNX models run directly inside the browser "
+                "via WebAssembly (zero GPU server needed); lightweight Next.js routes handle /api/health and in-memory /api/telemetry.",
                 "<b>Never Upload archive/ to GitHub/Vercel:</b> The 2.9 GB CUHK03 dataset is excluded by <b>.gitignore</b> "
                 "and is only needed during offline training (this also respects CUHK03 student privacy rules).",
                 "<b>Vercel Hobby Tier ($0/month):</b> Includes 100 GB/month CDN transfer and 1,000,000 requests/month "
@@ -476,7 +478,7 @@ def _render_pdf(report: dict, charts: dict[str, Path]):
         ["Lab 11 (UI/UX)", "Persona, User Flow, 5 AI UI States, Accessibility & Disclaimer", "ReIDStudio.tsx implements Empty, Skeleton Loading, Success (verbal confidence + reason), Low-Confidence (<65% close call), and Error+Retry states; visible labels & CUHK03 educational disclaimer."],
         ["Lab 12 (Front-End)", "Next.js TypeScript + Tailwind, Fetch API, Copy Result, Session History", "Typed ONNX inference + /api/telemetry client, Copy Result clipboard button, Last-5 Comparison History, plus Photo, Video Frame Grab, and Video Timeline Search."],
         ["Lab 13 (Git & CI)", "Clean monorepo, .gitignore (no secrets/data), GitHub Actions CI", ".gitignore excludes .env and 2.9 GB archive/; .github/workflows/ci.yml runs Python syntax checks, TypeScript lint, and Next.js build on every push/PR."],
-        ["Lab 14 (Telemetry & DB)", "/health, /telemetry prediction & feedback logging, operational stats", "/api/health and /api/telemetry record mode, latency, probabilities, and Helpful/Not-Helpful feedback (ready for Neon PostgreSQL via DATABASE_URL)."],
+        ["Lab 14 (Telemetry & DB)", "/health, /telemetry prediction & feedback logging, operational stats", "/api/health and /api/telemetry record mode, latency, probabilities, and Helpful/Not-Helpful feedback (in-memory store + browser localStorage history)."],
         ["Lab 15 (Vercel)", "Production URL, HTTPS, zero-warning build, multi-device verify", f"Live at https://abdullah-mu-nine.vercel.app ({onnx_info['size_mb']:.2f} MB ONNX + PWA offline Service Worker, verified on desktop & mobile)."],
         ["Lab 16 (Capstone)", "PSI Drift Detection, Model Card, Responsible AI Risk Register", "Monitor & Model Card tab computes live 5-bin Population Stability Index (PSI) drift and displays the full Model Card & 4-row Risk Register."],
     ]

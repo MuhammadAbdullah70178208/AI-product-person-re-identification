@@ -184,10 +184,10 @@ export async function downloadPhotoComparisonPdf(input: PhotoReportInput): Promi
         : `Abdullah Re-ID classified "${input.slotALabel}" (${input.slotACropPreset} crop) and "${input.slotBLabel}" (${input.slotBCropPreset} crop) as DIFFERENT PEOPLE with a ${diffPct}% non-match probability (${samePct}% match; ${confLabel}). Local on-device WebAssembly inference completed in ${input.result.inferenceMs.toFixed(1)} ms.`,
     },
     {
-      heading: "2. Cross-Input Neighborhood & Patch Layer Evaluation",
+      heading: "2. 5-Strip Body Embedding & Metric Head Evaluation",
       body: input.result.isSamePerson
-        ? `Across both 60x160 RGB inputs, the Abdullah Re-ID network (CVPR 2015 Cross-Input Neighborhood Differences architecture) extracted tied convolutional feature maps, computed 5x5 neighborhood differences between corresponding regions, and observed consistent alignment across the upper and lower body patch summary layers, across-patch matching filters, and the 500-unit fully connected decision layer.${isClose ? " Because confidence is below 65%, minor pose, lighting, or framing variations kept this score near the decision boundary." : ""}`
-        : `Across both 60x160 RGB inputs, the Abdullah Re-ID network (CVPR 2015 Cross-Input Neighborhood Differences architecture) evaluated tied convolutional features and 5x5 neighborhood difference maps, detecting distinct appearance differences across upper and lower body patch summary layers, clothing color distribution, and silhouette structure before scoring the pair through across-patch and 500-unit fully connected layers.${isClose ? " Because confidence is below 65%, partial similarity in lighting, background, or torso colors kept this near the boundary." : ""}`,
+        ? `Across both 60x160 RGB inputs, MobileNetV3ReIDNet extracted a 256-d global feature and 5 horizontal body strips (64-d each, 576-d L2-normalized total) and scored squared-difference plus strip-wise cosine similarity via the PairHead network${input.result.faceVerified ? ", reinforced by SCRFD + EdgeFace-XXS facial verification" : ""}.${isClose ? " Because confidence is below 72%, minor pose, lighting, or framing variations kept this score near the decision boundary." : ""}`
+        : `Across both 60x160 RGB inputs, MobileNetV3ReIDNet evaluated the 576-d global + 5-strip horizontal body embeddings and PairHead metric features, detecting distinct appearance differences across upper/lower body strips and overall silhouette.${isClose ? " Because confidence is between 50% and 72%, partial similarity in clothing colors or lighting kept this near the calibrated threshold." : ""}`,
     },
     {
       heading: "3. Benchmark Context & Practical Guidance",

@@ -1,16 +1,10 @@
 "use client";
 
 import { Download, Loader2, Play } from "lucide-react";
-import type { EvalDataset } from "@/data/reidArchitecture";
 
 interface TopUtilityBarProps {
-  dataset: EvalDataset;
-  onSelectDataset: (ds: EvalDataset) => void;
   modelState: "idle" | "loading" | "ready" | "error";
   onRetryModel: () => void;
-  ciMode: boolean;
-  ciLoading: boolean;
-  onToggleCiMode: (enabled: boolean) => void;
   onRunQuery: () => void;
   running: boolean;
   canRunQuery: boolean;
@@ -18,16 +12,9 @@ interface TopUtilityBarProps {
   onInstallApp: () => void;
 }
 
-const DATASETS: EvalDataset[] = ["CUHK03", "CUHK01", "VIPeR"];
-
 export default function TopUtilityBar({
-  dataset,
-  onSelectDataset,
   modelState,
   onRetryModel,
-  ciMode,
-  ciLoading,
-  onToggleCiMode,
   onRunQuery,
   running,
   canRunQuery,
@@ -59,30 +46,8 @@ export default function TopUtilityBar({
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <div
-            role="tablist"
-            aria-label="Benchmark dataset"
-            className="inline-flex items-center gap-1 rounded border border-outline-variant bg-surface-low p-1"
-          >
-            {DATASETS.map((ds) => {
-              const active = dataset === ds;
-              return (
-                <button
-                  key={ds}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => onSelectDataset(ds)}
-                  className={`cursor-pointer rounded-sm px-3 py-1.5 text-xs font-semibold transition-colors duration-100 sm:text-sm ${
-                    active
-                      ? "bg-primary text-on-primary"
-                      : "text-on-surface-variant hover:bg-surface-lowest hover:text-on-surface"
-                  }`}
-                >
-                  {ds}
-                </button>
-              );
-            })}
+          <div className="rounded border border-outline-variant bg-surface-low px-3 py-1.5 font-mono text-xs font-semibold text-primary">
+            CUHK03 · Unseen Test Split
           </div>
 
           <div className="flex items-center gap-1.5 rounded border border-outline-variant bg-surface-low px-2.5 py-1.5 font-mono text-xs text-on-surface-variant">
@@ -118,23 +83,6 @@ export default function TopUtilityBar({
               </button>
             )}
           </div>
-
-          <button
-            type="button"
-            role="switch"
-            aria-checked={ciMode}
-            disabled={ciLoading || modelState !== "ready"}
-            onClick={() => onToggleCiMode(!ciMode)}
-            title="Enable experimental Dual-Stream Clothing-Invariant ONNX ensemble (with >=2-frame tracklet filter)"
-            className={`inline-flex cursor-pointer items-center gap-1.5 rounded border px-2.5 py-1.5 font-mono text-xs transition-colors duration-100 disabled:cursor-not-allowed disabled:opacity-50 ${
-              ciMode
-                ? "border-secondary bg-secondary-container text-on-secondary-container font-semibold"
-                : "border-outline-variant bg-surface-low text-on-surface-variant hover:border-primary hover:text-on-surface"
-            }`}
-          >
-            {ciLoading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            <span>{ciLoading ? "Loading CI..." : `Cloth-Invariant (Beta): ${ciMode ? "ON" : "OFF"}`}</span>
-          </button>
 
           {showInstall && (
             <button

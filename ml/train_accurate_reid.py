@@ -49,15 +49,6 @@ def build_reid_model(pretrained: bool, num_classes: int, dropout_p: float = 0.25
     return MobileNetV3ReIDNet(pretrained=pretrained, num_classes=num_classes, dropout_p=dropout_p)
 
 
-class PairwiseInferWrapper(nn.Module):
-    def __init__(self, core: nn.Module):
-        super().__init__()
-        self.core = core
-
-    def forward(self, img1: torch.Tensor, img2: torch.Tensor) -> torch.Tensor:
-        return torch.softmax(self.core(img1, img2), dim=1)
-
-
 def apply_cloth_recolor_hwc(img: np.ndarray, rng: np.random.Generator, mode: str = "random") -> np.ndarray:
     """
     Recolor upper torso (20%-58% height) and/or lower body (58%-86% height) while
@@ -211,89 +202,13 @@ def evaluate_pairs_fast(
     return compute_classification_metrics(preds, lbl_arr, loss=loss)
 
 
-def export_onnx_model(
-    state_dict: dict[str, torch.Tensor],
-    onnx_output_path: Path,
-) -> dict[str, float | str | int | bool]:
-    onnx_output_path.parent.mkdir(parents=True, exist_ok=True)
-    export_core = build_reid_model(pretrained=False, num_classes=0, dropout_p=0.0)
-    clean_sd = {k: v for k, v in state_dict.items() if not k.startswith("id_classifier.")}
-    export_core.load_state_dict(clean_sd, strict=True)
-    export_core.eval()
-
-    wrapper = PairwiseInferWrapper(export_core).eval()
-    d1 = torch.randn(1, 3, IMG_HEIGHT, IMG_WIDTH, dtype=torch.float32)
-    d2 = torch.randn(1, 3, IMG_HEIGHT, IMG_WIDTH, dtype=torch.float32)
-
-    with tempfile.TemporaryDirectory() as tmpdir:
-        fp32_path = Path(tmpdir) / "fp32.onnx"
-        torch.onnx.export(
-            wrapper,
-            (d1, d2),
-            str(fp32_path),
-            export_params=True,
-            opset_version=17,
-            do_constant_folding=True,
-            input_names=["img1", "img2"],
-            output_names=["probs"],
-            dynamic_axes={"img1": {0: "batch"}, "img2": {0: "batch"}, "probs": {0: "batch"}},
-            dynamo=False,
-        )
-        proto = onnx.load(str(fp32_path), load_external_data=True)
-        onnx.save_model(proto, str(fp32_path), save_as_external_data=False)
-        onnx.checker.check_model(proto)
-        fp32_mb = round(fp32_path.stat().st_size / (1024 * 1024), 3)
-        onnx_output_path.write_bytes(fp32_path.read_bytes())
-
-    rng = np.random.default_rng(123)
-    t1 = rng.standard_normal((2, 3, IMG_HEIGHT, IMG_WIDTH), dtype=np.float32)
-    t2 = rng.standard_normal((2, 3, IMG_HEIGHT, IMG_WIDTH), dtype=np.float32)
-    with torch.no_grad():
-        pt_out = wrapper(torch.from_numpy(t1), torch.from_numpy(t2)).numpy()
-    sess = ort.InferenceSession(str(onnx_output_path), providers=["CPUExecutionProvider"])
-    ort_out = sess.run(["probs"], {"img1": t1, "img2": t2})[0]
-    return {
-        "onnx_path": str(onnx_output_path),
-        "size_mb": round(onnx_output_path.stat().st_size / (1024 * 1024), 3),
-        "fp32_size_mb": fp32_mb,
-        "quantized_int8": False,
-        "max_abs_diff": float(np.max(np.abs(pt_out - ort_out))),
-        "opset": 17,
-    }
-
-
-def evaluate_onnx_pairs(
-    onnx_path: Path,
-    pairs_df,
-    image_cache: dict[str, np.ndarray],
-) -> dict[str, float]:
-    sess = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
-    im1 = pairs_df["image1"].tolist()
-    im2 = pairs_df["image2"].tolist()
-    y = pairs_df["label"].to_numpy(dtype=np.int64)
-    preds = []
-    for s in range(0, len(im1), 128):
-        x1 = np.stack([np.transpose(image_cache[n].astype(np.float32) / 127.5 - 1.0, (2, 0, 1)) for n in im1[s : s + 128]])
-        x2 = np.stack([np.transpose(image_cache[n].astype(np.float32) / 127.5 - 1.0, (2, 0, 1)) for n in im2[s : s + 128]])
-        probs = sess.run(["probs"], {"img1": x1, "img2": x2})[0]
-        preds.append(np.argmax(probs, axis=1))
-    p = np.concatenate(preds)
-    m = compute_classification_metrics(p, y)
-    return {
-        "int8_test_accuracy": m["accuracy"],
-        "int8_test_precision": m["precision"],
-        "int8_test_recall": m["recall"],
-        "int8_test_f1": m["f1"],
-    }
-
-
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--pairs-csv", type=Path, default=Path("archive/pairs.csv"))
     parser.add_argument("--labeled-dir", type=Path, default=Path("archive/archive/images_labeled"))
     parser.add_argument("--detected-dir", type=Path, default=Path("archive/archive/images_detected"))
     parser.add_argument("--artifacts-dir", type=Path, default=Path("ml/artifacts"))
-    parser.add_argument("--onnx-out", type=Path, default=Path("web/public/models/reid_ahmed2015.onnx"))
+    parser.add_argument("--onnx-dir", type=Path, default=Path("web/public/models"))
     parser.add_argument("--epochs", type=int, default=12)
     parser.add_argument("--neg-weight", type=float, default=1.55)
     parser.add_argument("--p-ids", type=int, default=32)
@@ -617,10 +532,60 @@ def main():
     print("PyTorch FP32 Test Metrics:", json.dumps(test_metrics, indent=2), flush=True)
     print("Retrieval Metrics:", json.dumps(retrieval_metrics, indent=2), flush=True)
 
-    onnx_info = export_onnx_model(best_sd, args.onnx_out)
-    onnx_info.update(evaluate_onnx_pairs(args.onnx_out, splits["test"], image_cache))
+    # Export split encoder + pair_head ONNX files used by web/ and ml/video_search.py
+    from export_split_reid import EncoderOnly, PairHeadOnly
 
-    labeled_det_train_pairs = len(train_df) * 2
+    args.onnx_dir.mkdir(parents=True, exist_ok=True)
+    export_core = build_reid_model(pretrained=False, num_classes=0, dropout_p=0.0)
+    clean_sd = {k: v for k, v in best_sd.items() if not k.startswith("id_classifier.")}
+    export_core.load_state_dict(clean_sd, strict=True)
+    export_core.eval()
+
+    enc_mod = EncoderOnly(export_core).eval()
+    head_mod = PairHeadOnly(export_core).eval()
+    xd = torch.randn(2, 3, IMG_HEIGHT, IMG_WIDTH, dtype=torch.float32)
+    enc_path = args.onnx_dir / "reid_encoder.onnx"
+    torch.onnx.export(
+        enc_mod, (xd,), str(enc_path),
+        input_names=["img"], output_names=["e", "g", "p"],
+        dynamic_axes={"img": {0: "batch"}, "e": {0: "batch"}, "g": {0: "batch"}, "p": {0: "batch"}},
+        opset_version=17, dynamo=False,
+    )
+    onnx.checker.check_model(str(enc_path))
+    with torch.no_grad():
+        de1, dg1, dp1 = enc_mod(xd)
+        de2, dg2, dp2 = enc_mod(xd.flip(0))
+    head_path = args.onnx_dir / "reid_pair_head.onnx"
+    torch.onnx.export(
+        head_mod, (de1, de2, dg1, dg2, dp1, dp2), str(head_path),
+        input_names=["e1", "e2", "g1", "g2", "p1", "p2"], output_names=["probs"],
+        dynamic_axes={n: {0: "batch"} for n in ["e1", "e2", "g1", "g2", "p1", "p2", "probs"]},
+        opset_version=17, dynamo=False,
+    )
+    onnx.checker.check_model(str(head_path))
+
+    s_enc = ort.InferenceSession(str(enc_path), providers=["CPUExecutionProvider"])
+    s_head = ort.InferenceSession(str(head_path), providers=["CPUExecutionProvider"])
+    np1 = xd.numpy().astype(np.float32)
+    np2 = xd.flip(0).numpy().astype(np.float32)
+    oe1, og1, op1 = s_enc.run(None, {"img": np1})
+    oe2, og2, op2 = s_enc.run(None, {"img": np2})
+    ort_probs = s_head.run(["probs"], {"e1": oe1, "e2": oe2, "g1": og1, "g2": og2, "p1": op1, "p2": op2})[0]
+    with torch.no_grad():
+        pt_probs = torch.softmax(export_core(xd, xd.flip(0)), dim=1).numpy()
+    enc_mb = round(enc_path.stat().st_size / (1024 * 1024), 3)
+    head_mb = round(head_path.stat().st_size / (1024 * 1024), 3)
+    onnx_info = {
+        "encoder_path": str(enc_path),
+        "pair_head_path": str(head_path),
+        "encoder_mb": enc_mb,
+        "pair_head_mb": head_mb,
+        "size_mb": round(enc_mb + head_mb, 3),
+        "quantized_int8": False,
+        "max_abs_diff": float(np.max(np.abs(pt_probs - ort_probs))),
+        "opset": 17,
+    }
+
     arch_label = "MobileNetV3ReIDNet (ImageNet-1K + 5-Strip Part Embedding + Cosine Metric Head)"
     report = {
         "architecture": arch_label,
@@ -630,9 +595,9 @@ def main():
         "parameters": count_parameters(build_reid_model(pretrained=False, num_classes=0)),
         "splits": {
             "train": {
-                "pairs": labeled_det_train_pairs,
-                "pos_same": int((train_df["label"] == 1).sum()) * 2,
-                "neg_diff": int((train_df["label"] == 0).sum()) * 2,
+                "pairs": int(len(train_df)),
+                "pos_same": int((train_df["label"] == 1).sum()),
+                "neg_diff": int((train_df["label"] == 0).sum()),
                 "unique_train_ids": len(train_pids),
                 "unique_images": sum(len(v) for v in train_imgs_by_id.values()),
             },

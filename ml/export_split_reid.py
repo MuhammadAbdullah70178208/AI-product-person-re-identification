@@ -98,20 +98,20 @@ def main():
 
     s_enc = ort.InferenceSession(str(enc_path), providers=["CPUExecutionProvider"])
     s_head = ort.InferenceSession(str(head_path), providers=["CPUExecutionProvider"])
-    s_full = ort.InferenceSession(str(out_dir / "reid_ahmed2015.onnx"), providers=["CPUExecutionProvider"])
 
     np1 = x_dummy.numpy().astype(np.float32)
     np2 = x_dummy.flip(0).numpy().astype(np.float32)
     oe1, og1, op1 = s_enc.run(None, {"img": np1})
     oe2, og2, op2 = s_enc.run(None, {"img": np2})
     split_probs = s_head.run(None, {"e1": oe1, "e2": oe2, "g1": og1, "g2": og2, "p1": op1, "p2": op2})[0]
-    full_probs = s_full.run(None, {"img1": np1, "img2": np2})[0]
-    diff = float(np.max(np.abs(split_probs - full_probs)))
+    with torch.no_grad():
+        pt_probs = torch.softmax(core(x_dummy, x_dummy.flip(0)), dim=1).numpy()
+    diff = float(np.max(np.abs(split_probs - pt_probs)))
 
     print(
         f"reid_encoder.onnx: {enc_path.stat().st_size / (1024*1024):.3f} MB | "
         f"reid_pair_head.onnx: {head_path.stat().st_size / (1024*1024):.3f} MB | "
-        f"max_diff_vs_full: {diff:.2e}"
+        f"max_diff_vs_pytorch: {diff:.2e}"
     )
     assert diff < 1e-5, f"Parity mismatch: {diff}"
 

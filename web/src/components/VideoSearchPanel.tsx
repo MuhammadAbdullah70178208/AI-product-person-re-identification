@@ -4,8 +4,6 @@ import React, { useState } from "react";
 import { Expand, FileDown, Film, Loader2, ScanSearch, Square, Video } from "lucide-react";
 import type { MediaSlot } from "@/data/reidArchitecture";
 import {
-  CALIBRATED_CI_COSINE,
-  CALIBRATED_CI_HEAD_COSINE,
   CALIBRATED_VIDEO_COSINE,
   classifyVideoMatch,
   formatSec,
@@ -24,7 +22,6 @@ interface VideoSearchPanelProps {
   stepSec: number;
   matchThreshold: number;
   smartMultiCrop: boolean;
-  ciMode: boolean;
   scanning: boolean;
   scanProgress: { done: number; total: number } | null;
   videoDuration: number;
@@ -54,7 +51,6 @@ export default function VideoSearchPanel({
   stepSec,
   matchThreshold,
   smartMultiCrop,
-  ciMode,
   scanning,
   scanProgress,
   videoDuration,
@@ -123,9 +119,7 @@ export default function VideoSearchPanel({
             Image-to-Video Person Search
           </h2>
           <span className="rounded-sm border border-outline-variant bg-surface-container px-2 py-0.5 font-mono text-xs text-primary">
-            {ciMode
-              ? `DUAL-CI GATE ≥ ${(matchThreshold * 100).toFixed(0)}% · COS ≥ ${CALIBRATED_CI_COSINE} · HEAD ≥ ${CALIBRATED_CI_HEAD_COSINE} · ≥2f`
-              : `CALIBRATED GATE ≥ ${(matchThreshold * 100).toFixed(0)}% · COS ≥ ${CALIBRATED_VIDEO_COSINE}`}
+            {`CALIBRATED GATE ≥ ${(matchThreshold * 100).toFixed(0)}% · COS ≥ ${CALIBRATED_VIDEO_COSINE}`}
           </span>
         </div>
         <span className="font-mono text-xs text-on-surface-variant">
@@ -288,9 +282,7 @@ export default function VideoSearchPanel({
           />
 
           <p className="text-xs leading-snug text-on-surface-variant">
-            {ciMode
-              ? `Dual-Stream CI Beta active: runs baseline + CI_MobileNetV3 (cos >= ${CALIBRATED_CI_COSINE}, head >= ${CALIBRATED_CI_HEAD_COSINE}, requires >=2 matching frames within 3.5s). OpenCV CLI (ml/video_search.py) runs locally only.`
-              : `On-device WebAssembly scan (up to ${MAX_VIDEO_SCAN_SAMPLES} frames/clip; low-contrast background crops rejected; body-only matches require cosine >= ${CALIBRATED_VIDEO_COSINE} and are flagged Potential). OpenCV CLI (ml/video_search.py) runs locally only.`}
+            {`On-device WebAssembly scan (up to ${MAX_VIDEO_SCAN_SAMPLES} frames/clip; low-contrast background crops rejected; body-only matches require cosine >= ${CALIBRATED_VIDEO_COSINE} and are flagged Potential). OpenCV CLI (ml/video_search.py) runs locally only.`}
           </p>
           {videoScanNote && (
             <p className="rounded-sm border border-outline-variant bg-surface-lowest px-2.5 py-1.5 font-mono text-[11px] text-primary">
@@ -400,7 +392,7 @@ export default function VideoSearchPanel({
                       <p className="font-mono text-[10px] text-on-surface-variant">
                         {m.cropLabel}
                         {m.bodyCosine !== undefined ? ` · cos ${m.bodyCosine.toFixed(2)}` : ""}
-                        {m.matchedVia === "dual_ci" ? " · Dual-CI" : ""}
+                        {m.faceVerified ? " · Face+Body" : ""}
                       </p>
                     </div>
                   </button>

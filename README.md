@@ -1,12 +1,12 @@
 # Abdullah Re-ID — Deep Learning Person Re-Identification System
 
-- **Live Web & PWA App (Vercel):** https://abdullah-mu-nine.vercel.app
+  - **Live Web & PWA App (Vercel):** https://abdullah-mu-nine.vercel.app
 - **GitHub Repository:** https://github.com/MuhammadAbdullah70178208/AI-product-person-re-identification
 - **Technical Report PDF:** [Abdullah_ReID.pdf](./Abdullah_ReID.pdf)
 
 End-to-end PyTorch + OpenCV + ONNX Person Re-Identification system combining:
-1. **CVPR 2015 Baseline (`AhmedReIDNet`, `2,308,147` params):** Tied convolutions, Cross-Input Neighborhood Differences (`5×5` blocks), Patch Summary layers (`L, L'`), Across-Patch features (`M, M'`), FC-500, binary Softmax, SGD with momentum (`0.9`), and hard negative mining (`ml/train.py`).
-2. **Production Embedding & Metric Engine (`MobileNetV3ReIDNet`, `1,188,002` params):** ImageNet-1K MobileNetV3-Small backbone + Global (`256-d`) + 5 horizontal body strips (`64-d × 5`) concatenated into a `576-d` L2-normalized embedding with a calibrated pairwise metric head (`ml/train_accurate_reid.py`), exported to split FP32 ONNX models (`reid_encoder.onnx` + `reid_pair_head.onnx`) alongside SCRFD-500M and EdgeFace-XXS for fast on-device WebAssembly inference.
+1. **Production Embedding & Metric Engine (`MobileNetV3ReIDNet`, `1,188,002` inference params):** ImageNet-1K MobileNetV3-Small backbone + Global (`256-d`) + 5 horizontal body strips (`64-d × 5`) concatenated into a `576-d` L2-normalized embedding with a calibrated pairwise metric head (`ml/train_accurate_reid.py`), exported to split FP32 ONNX models (`reid_encoder.onnx` + `reid_pair_head.onnx`) alongside SCRFD-500M and EdgeFace-XXS for on-device WebAssembly inference.
+2. **CVPR 2015 Reference Baseline (`AhmedReIDNet`, `2,308,147` params):** Tied convolutions, Cross-Input Neighborhood Differences (`5×5` blocks), Patch Summary layers (`L, L'`), Across-Patch features (`M, M'`), FC-500, binary Softmax, SGD with momentum (`0.9`), and hard negative mining (`ml/train.py`, reference implementation; local checkpoint was only smoke-trained for 2 epochs).
 
 ## Dataset Preparation (CUHK03)
 - Place CUHK03 dataset files locally (kept outside Git/Vercel deployment):
@@ -24,7 +24,7 @@ End-to-end PyTorch + OpenCV + ONNX Person Re-Identification system combining:
 - `ml/export_split_reid.py` — Exports `web/public/models/reid_encoder.onnx` & `reid_pair_head.onnx`.
 - `ml/video_search.py` — OpenCV video reader (`cv2.VideoCapture`), configurable interval sampling, MOG2 pedestrian segmentation + NMS, `60×160` preprocessing, ONNX embedding search, configurable threshold (`POTENTIAL_MATCH` vs `CONFIRMED_MATCH`), and frame export.
 - `ml/generate_report_pdf.py` — Generates `Abdullah_ReID.pdf` from evaluated `ml/artifacts/training_report.json`.
-- `web/` — Static Next.js PWA (`output: "export"`, `onnxruntime-web/wasm`) with Cross-View Pair Comparison, Top-K Gallery Ranking, Image-to-Video Person Search (configurable threshold slider & original frame viewer), Live Camera capture, PDF report export, and real unseen Evaluation Dashboard.
+- `web/` — Next.js PWA (`onnxruntime-web/wasm` client-side inference + `/api/health` & `/api/telemetry`) with Cross-View Pair Comparison, Top-K Gallery Ranking, Image-to-Video Person Search (configurable threshold slider & original frame viewer), Live Camera capture, PDF report export, and real unseen Evaluation Dashboard.
 
 ## Verified Commands
 
@@ -50,5 +50,7 @@ npm --prefix web run build
 ```
 
 ## Measured Unseen Test Results (`MobileNetV3ReIDNet`, `N = 8,440` unseen CUHK03 pairs)
-- **Test Accuracy:** `92.30%` · **Precision:** `96.32%` · **Recall:** `87.96%` · **F1-Score:** `91.95%`
+- **Uncalibrated (`prob >= 0.50`):** **Accuracy:** `92.30%` · **Precision:** `96.32%` · **Recall:** `87.96%` · **F1-Score:** `91.95%` · **FPR:** `3.37%`
+- **Calibrated Photo (`prob >= 0.72` & `cos >= 0.25`):** **Precision:** `99.18%` · **Recall:** `72.04%` · **Accuracy:** `85.72%` · **FPR:** `0.59%`
+- **Calibrated Video (`prob >= 0.72` & `cos >= 0.32`):** **Precision:** `99.28%` · **Recall:** `71.59%` · **Accuracy:** `85.53%` · **FPR:** `0.52%`
 - **Cross-View Retrieval (`148` unseen Query IDs / `725` Gallery images):** **Rank-1:** `50.68%` · **Rank-5:** `75.00%` · **Rank-10:** `85.81%` · **mAP:** `49.59%`

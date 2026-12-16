@@ -1,17 +1,15 @@
-import { DATASET_SUMMARIES, type EvalDataset } from "@/data/reidArchitecture";
+import { ACTIVE_BENCHMARK_SUMMARY } from "@/data/reidArchitecture";
 
 interface DatasetMetricsStripProps {
-  dataset: EvalDataset;
   totalRuns: number;
   psiStatus: string;
 }
 
 export default function DatasetMetricsStrip({
-  dataset,
   totalRuns,
   psiStatus,
 }: DatasetMetricsStripProps) {
-  const info = DATASET_SUMMARIES[dataset];
+  const info = ACTIVE_BENCHMARK_SUMMARY;
 
   return (
     <section
