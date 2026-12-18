@@ -6,7 +6,7 @@
 
 End-to-end PyTorch + OpenCV + ONNX Person Re-Identification system combining:
 1. **Production Embedding & Metric Engine (`MobileNetV3ReIDNet`, `1,188,002` inference params):** ImageNet-1K MobileNetV3-Small backbone + Global (`256-d`) + 5 horizontal body strips (`64-d × 5`) concatenated into a `576-d` L2-normalized embedding with a calibrated pairwise metric head (`ml/train_accurate_reid.py`), exported to split FP32 ONNX models (`reid_encoder.onnx` + `reid_pair_head.onnx`) alongside SCRFD-500M and EdgeFace-XXS for on-device WebAssembly inference.
-2. **CVPR 2015 Reference Baseline (``, `2,308,147` params):** Tied convolutions, Cross-Input Neighborhood Differences (`5×5` blocks), Patch Summary layers (`L, L'`), Across-Patch features (`M, M'`), FC-500, binary Softmax, SGD with momentum (`0.9`), and hard negative mining (`ml/train.py`, reference implementation; local checkpoint was only smoke-trained for 2 epochs).
+2. **CVPR 2015 Reference Baseline (`2,308,147` params):** Tied convolutions, Cross-Input Neighborhood Differences (`5×5` blocks), Patch Summary layers (`L, L'`), Across-Patch features (`M, M'`), FC-500, binary Softmax, SGD with momentum (`0.9`), and hard negative mining (`ml/train.py`, reference implementation; local checkpoint was only smoke-trained for 2 epochs).
 
 ## Dataset Preparation (CUHK03)
 - Place CUHK03 dataset files locally (kept outside Git/Vercel deployment):
